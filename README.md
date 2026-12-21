@@ -1,0 +1,115 @@
+# Dynamic Android · 아이폰 다이나믹 아일랜드 스타일 안드로이드 앱
+
+안드로이드 폰 상단 **카메라 펀치홀 주변에 검은색 알약**을 띄워, 음악·알림·충전 상태를 아이폰 다이나믹 아일랜드처럼 보여 주는 앱입니다.
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35)
+
+- 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
+- 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
+- 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 문자열 키 60개 100% 동기화
+
+---
+
+## 주요 기능
+
+### 1) 상단 카메라 펀치홀 알약 오버레이 (`DynamicIslandService.kt`)
+- `TYPE_APPLICATION_OVERLAY` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` + `FLAG_LAYOUT_IN_SCREEN` / `FLAG_NOT_FOCUSABLE`
+  으로 상태바·카메라 구멍 위까지 알약이 올라갑니다.
+- `ValueAnimator` + `OvershootInterpolator` 스프링/오버슈트 애니메이션으로
+  **작은 알약(Compact Pill) ↔ 넓은 카드(Expanded Card)** 를 부드럽게 오갑니다.
+- 터치는 알약/카드가 그려진 영역에서만 받고, 나머지 화면 터치는 아래 앱으로 그대로 통과합니다.
+- 알약 위치·크기는 `IslandPrefs.kt` 에 저장되며, 슬라이더를 움직이면 화면에 즉시 반영됩니다.
+  - 좌우 위치(X) `-80 ~ +80 dp`, 위아래 위치(Y) `0 ~ 80 dp`
+  - 기본 너비 `72 ~ 220 dp` (기본 132dp), 기본 높이 `24 ~ 64 dp` (기본 36dp)
+  - 대기 중에는 숨기기 on/off
+
+### 2) 음악·유튜브 실시간 연동 (`IslandNotificationListener.kt` + `MediaSessionManager`)
+- 알림 접근 권한(`NotificationListenerService`)으로 `MediaSessionManager.getActiveSessions(ComponentName)` 을 구독합니다.
+- 유튜브, 유튜브 뮤직, 스포티파이, 삼성 뮤직 등 **재생 중인 앱**의 곡명·아티스트·앨범 아트·재생 상태를 표시합니다.
+- **접힌 알약**: 왼쪽 미니 앨범 아트(원형) + 오른쪽 움직이는 파형(`WaveformView`).
+- **펼친 카드**(알약을 톡 누르면 펼쳐짐): 큰 앨범 아트 + 제목/아티스트 + 재생 진행 바 +
+  **이전 곡 / 재생·일시정지 / 다음 곡** (`MediaController.TransportControls` 로 실제 제어).
+- 카드를 다시 누르면 접히고, 음악이 멈추면 알약이 사라집니다(대기 중 숨기기 설정 시).
+
+### 3) 카톡·LINE·문자·이메일·인스타그램 **모든 앱 알림** (`IslandNotificationListener.onNotificationPosted`)
+- 카카오톡, LINE, 문자, 이메일(Gmail·Outlook·네이버 메일·야후 메일 등), 인스타그램을 포함한
+  **모든 실제 앱 알림**이 알약에서 부드럽게 넓어지며 발신자·내용 미리보기를 약 **4.5초** 표시합니다.
+- 알림 카드를 누르면 해당 알림의 `PendingIntent`(`contentIntent`)를 실행해 바로 그 앱으로 이동합니다.
+- **제외되는 알림**: 자기 자신(`com.jihoon.dynamicisland`)의 포그라운드 서비스 알림,
+  시스템 상주/진행률 알림(`FLAG_ONGOING_EVENT`, `FLAG_FOREGROUND_SERVICE`, 그룹 요약, `android`, `com.android.systemui` 등),
+  MediaSession 이 이미 표시 중인 미디어 플레이어 알림.
+- **MessagingStyle 파싱**: `EXTRA_MESSAGES`, `EXTRA_CONVERSATION_TITLE`, `EXTRA_BIG_TEXT`, `EXTRA_TEXT` 를 읽어
+  1:1 톡과 단톡방 모두에서 **보낸 사람 이름 + 메시지 내용**을 깔끔하게 추출합니다.
+  사진/스티커만 보내 내용이 비어 있으면 기본 안내 문구를 표시합니다.
+- **앱별 포인트 색 배지 + 테두리 + 앱 아이콘**:
+  - LINE `#06C755`, 카카오톡 `#FEE500`, 인스타그램 `#E1306C`, 이메일 `#EA4335`, 기본 `#4DA3FF`
+  - `PackageManager.getApplicationIcon` (없으면 `notification.smallIcon`)으로 앱 아이콘을 읽어
+    앱 색 둥근 배지에 넣고, 알림 카드 테두리도 같은 색으로 강조합니다.
+
+### 4) 충전·배터리 (`BatteryReceiver.kt`)
+- `ACTION_POWER_CONNECTED` / `ACTION_BATTERY_CHANGED` 를 감지하면 알약에
+  **초록색 번개(맥박 애니메이션) + 배터리 % 카운트업 애니메이션**을 약 3.4초 표시합니다.
+- 충전을 뽑으면 즉시 사라집니다.
+
+### 5) 초보자용 메인 화면 (`MainActivity.kt`)
+- ① 권한 버튼 2개: **다른 앱 위에 표시**, **알림 접근 허용** (상태 표시: 허용됨 / 권한 필요)
+- ② **위치·크기 슬라이더**: X, Y, 기본 너비, 기본 높이 + 대기 중 숨기기 스위치
+- ③ **즉시 테스트 버튼**:
+  - **카톡/LINE 알림 테스트** → 카카오톡 / LINE / 일반 앱 알림 중 골라서 미리보기
+  - **충전 테스트** → 초록 번개 + % 애니메이션
+  - **펼치기 테스트** → 미디어 카드 펼침/접힘 애니메이션 (재생 중이 아니면 미리보기 카드)
+
+---
+
+## 설치 및 사용 방법
+
+1. [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk) 를 폰에서 내려받아 설치합니다.
+   (출처를 알 수 없는 앱 설치 허용이 필요할 수 있어요.)
+2. **Dynamic Android** 앱을 엽니다.
+3. **① 권한 허용**
+   - **다른 앱 위에 표시** 를 눌러 허용
+   - **알림 접근 허용** 을 눌러 목록에서 **Dynamic Android** 를 켜 주세요
+4. **Dynamic Android 켜기** 버튼을 누르면 상단 카메라 구멍 주변에 검은 알약이 나타납니다.
+5. **② 위치·크기 조절** 슬라이더로 알약을 카메라 구멍에 딱 맞게 옮기고 크기를 조절하세요.
+6. **③ 바로 테스트** 로 알림·충전·펼치기 애니메이션을 바로 확인해 보세요.
+
+> 알림이 잘 보이도록 하려면 폰 설정에서 Dynamic Android 의 배터리 최적화를 '제한 없음'으로 두는 것이 좋습니다.
+
+---
+
+## 프로젝트 구조
+
+```
+android-dynamic-island/
+├─ .github/workflows/build-apk.yml     # GitHub Actions: Java 17 + Gradle 8.10.2 → assembleDebug → APK 업로드
+├─ build.gradle.kts / settings.gradle.kts / gradle.properties
+└─ app/
+   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.0.0
+   └─ src/main/
+      ├─ AndroidManifest.xml
+      ├─ java/com/jihoon/dynamicisland/
+      │  ├─ DynamicIslandService.kt     # 오버레이 알약/카드 + 전환 애니메이션 + 터치 영역
+      │  ├─ IslandNotificationListener.kt # MediaSession + 모든 알림 파싱 + 앱별 배지
+      │  ├─ IslandPrefs.kt              # X/Y/너비/높이/대기 중 숨김 SharedPreferences
+      │  ├─ BatteryReceiver.kt          # 충전·배터리 브로드캐스트
+      │  ├─ MainActivity.kt             # 권한·슬라이더·테스트 버튼
+      │  ├─ WaveformView.kt             # 접힌 알약의 애니메이션 파형
+      │  ├─ IslandModels.kt             # MediaInfo, NotifInfo, IslandColors
+      │  └─ Utils.kt                    # dp 변환, Drawable→Bitmap
+      └─ res/
+         ├─ layout/activity_main.xml, island_overlay.xml
+         ├─ drawable/… (아이콘·버튼·카드 배경)
+         ├─ values/strings.xml          # 영어(기본)
+         ├─ values-ko/strings.xml       # 한국어
+         └─ values-ja/strings.xml       # 일본어
+```
+
+## 빌드 방법
+
+```bash
+# GitHub Actions (자동)
+# main 브랜치에 push 하면 .github/workflows/build-apk.yml 이 실행되어
+# DynamicAndroid-debug-apk 아티팩트와 app/build/outputs/apk/debug/app-debug.apk 가 만들어집니다.
+
+# 로컬에서 직접 빌드하려면 (Java 17 + Gradle 8.10.2)
+gradle assembleDebug
+```

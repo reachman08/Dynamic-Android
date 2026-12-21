@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#0A0E1A</color>
+    <color name="surface">#141A2B</color>
+    <color name="surface_stroke">#232C44</color>
+    <color name="row">#1B2236</color>
+    <color name="row_stroke">#2A3450</color>
+    <color name="text_primary">#F2F5FF</color>
+    <color name="text_secondary">#93A0BC</color>
+    <color name="accent">#5B8CFF</color>
+    <color name="accent_dark">#3A6BF0</color>
+    <color name="ok">#30D158</color>
+    <color name="warn">#FF9F0A</color>
+    <color name="danger">#FF5B5B</color>
+    <color name="button_secondary">#1E2740</color>
+    <color name="button_secondary_stroke">#33406A</color>
+    <color name="ic_launcher_background">#0A0E1A</color>
+
+    <!-- 알림 배지 포인트 색 -->
+    <color name="island_line">#06C755</color>
+    <color name="island_kakao">#FEE500</color>
+    <color name="island_instagram">#E1306C</color>
+    <color name="island_email">#EA4335</color>
+    <color name="island_default">#4DA3FF</color>
+</resources>

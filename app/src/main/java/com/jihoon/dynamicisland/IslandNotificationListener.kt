@@ -1,0 +1,501 @@
+package com.jihoon.dynamicisland
+
+import android.app.Notification
+import android.app.Person
+import android.content.ComponentName
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSession
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.util.Log
+import java.util.Collections
+
+/**
+ * 알림 접근 권한(NotificationListenerService)을 이용해
+ * 1) 재생 중인 음악·유튜브 미디어 세션(MediaSessionManager)을 구독하고
+ * 2) 카카오톡·LINE·문자·이메일·인스타그램을 포함한 모든 실제 앱 알림을 받아
+ * 다이나믹 아일랜드(DynamicIslandService)로 전달합니다.
+ */
+class IslandNotificationListener : NotificationListenerService() {
+
+    companion object {
+        private const val TAG = "IslandNotifListener"
+
+        @Volatile
+        var instance: IslandNotificationListener? = null
+            private set
+
+        val KAKAO_PACKAGES = setOf("com.kakao.talk")
+        val LINE_PACKAGES = setOf("jp.naver.line.android", "jp.naver.line.android.lite")
+        val INSTAGRAM_PACKAGES = setOf("com.instagram.android", "com.instagram.lite", "com.instagram.barcelona")
+        val SMS_PACKAGES = setOf(
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging",
+            "com.android.mms",
+            "com.kakao.talk" // (카카오톡은 별도 처리)
+        )
+        val EMAIL_PACKAGES = setOf(
+            "com.google.android.gm",
+            "com.microsoft.office.outlook",
+            "com.nhn.android.mail",
+            "com.yahoo.mobile.client.android.mail",
+            "com.samsung.android.email.provider",
+            "com.android.email"
+        )
+
+        /** 안드로이드 시스템이 계속 띄우는 방해용 알림 패키지 */
+        private val SYSTEM_SKIP_PACKAGES = setOf(
+            "android",
+            "com.android.systemui",
+            "com.android.providers.downloads"
+        )
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val controllers = LinkedHashMap<MediaSession.Token, MediaController>()
+    private val callbacks = HashMap<MediaSession.Token, MediaController.Callback>()
+    private var componentName: ComponentName? = null
+    private var mediaManager: MediaSessionManager? = null
+    private var bound = false
+
+    private var artCacheKey: String? = null
+    private var artCache: Bitmap? = null
+
+    private val activeSessionsListener =
+        MediaSessionManager.OnActiveSessionsChangedListener { list -> updateControllers(list) }
+
+    // ---------------------------------------------------------------- lifecycle
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        instance = this
+        bound = true
+        val cn = ComponentName(this, IslandNotificationListener::class.java)
+        componentName = cn
+        val msm = getSystemService(MediaSessionManager::class.java)
+        mediaManager = msm
+        try {
+            msm.addOnActiveSessionsChangedListener(activeSessionsListener, cn)
+            updateControllers(msm.getActiveSessions(cn))
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Media session access not granted yet", e)
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        bound = false
+        try {
+            componentName?.let { mediaManager?.removeOnActiveSessionsChangedListener(activeSessionsListener) }
+        } catch (_: Exception) {
+        }
+        releaseControllers()
+        if (instance === this) instance = null
+        super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        bound = false
+        try {
+            componentName?.let { mediaManager?.removeOnActiveSessionsChangedListener(activeSessionsListener) }
+        } catch (_: Exception) {
+        }
+        releaseControllers()
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    /** 서비스가 시작될 때 현재 미디어 상태를 즉시 다시 읽어 달라고 요청합니다. */
+    fun refreshNow() {
+        if (!bound) return
+        val cn = componentName ?: return
+        try {
+            val msm = getSystemService(MediaSessionManager::class.java)
+            updateControllers(msm.getActiveSessions(cn))
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {
+        }
+    }
+
+    // ------------------------------------------------------------ media session
+
+    private fun releaseControllers() {
+        for ((token, cb) in callbacks) {
+            try {
+                controllers[token]?.unregisterCallback(cb)
+            } catch (_: Exception) {
+            }
+        }
+        callbacks.clear()
+        controllers.clear()
+    }
+
+    private fun updateControllers(list: List<MediaController>?) {
+        val newList = list ?: emptyList()
+        val newTokens = newList.map { it.sessionToken }.toSet()
+
+        for (token in controllers.keys.toList()) {
+            if (token !in newTokens) {
+                callbacks.remove(token)?.let { cb ->
+                    try {
+                        controllers[token]?.unregisterCallback(cb)
+                    } catch (_: Exception) {
+                    }
+                }
+                controllers.remove(token)
+            }
+        }
+
+        for (c in newList) {
+            val token = c.sessionToken
+            if (!controllers.containsKey(token)) {
+                val cb = object : MediaController.Callback() {
+                    override fun onMetadataChanged(metadata: MediaMetadata?) = publishCurrentMedia()
+                    override fun onPlaybackStateChanged(state: PlaybackState?) = publishCurrentMedia()
+                    override fun onSessionDestroyed() {
+                        handler.post { refreshNow() }
+                    }
+                }
+                try {
+                    c.registerCallback(cb, handler)
+                } catch (_: Exception) {
+                }
+                callbacks[token] = cb
+            }
+            controllers[token] = c
+        }
+        publishCurrentMedia()
+    }
+
+    private fun publishCurrentMedia() {
+        var chosen: MediaController? = null
+        var fallback: MediaController? = null
+
+        for (c in controllers.values.toList()) {
+            val md = try {
+                c.metadata
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val title = (md.getString(MediaMetadata.METADATA_KEY_TITLE)
+                ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))?.trim()
+            if (title.isNullOrEmpty()) continue
+            val state = try {
+                c.playbackState?.state
+            } catch (_: Exception) {
+                null
+            }
+            if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
+                chosen = c
+                break
+            }
+            if (fallback == null) fallback = c
+        }
+
+        val c = chosen ?: fallback
+        if (c == null) {
+            artCacheKey = null
+            artCache = null
+            DynamicIslandService.instance?.onMediaChanged(null)
+            return
+        }
+
+        val md = try {
+            c.metadata
+        } catch (_: Exception) {
+            null
+        }
+        val pkg = c.packageName ?: ""
+        val title = (md?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: "").trim()
+        if (title.isEmpty()) {
+            DynamicIslandService.instance?.onMediaChanged(null)
+            return
+        }
+        val artist = (md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+            ?: "").trim()
+        val duration = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        val state = try {
+            c.playbackState?.state
+        } catch (_: Exception) {
+            null
+        }
+        val playing = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+
+        val artKey = buildString {
+            append(title).append('|').append(artist).append('|')
+            append(md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) ?: "")
+            append('|').append(md?.getString(MediaMetadata.METADATA_KEY_ART_URI) ?: "")
+            append('|').append(md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI) ?: "")
+        }
+        val art: Bitmap? = if (artKey == artCacheKey) {
+            artCache
+        } else {
+            loadArtwork(md).also {
+                artCacheKey = artKey
+                artCache = it
+            }
+        }
+
+        val appName = getAppLabel(pkg)
+        val info = MediaInfo(
+            packageName = pkg,
+            appName = appName,
+            title = title,
+            artist = artist.ifEmpty { appName },
+            artwork = art,
+            isPlaying = playing,
+            controller = c,
+            duration = duration
+        )
+        DynamicIslandService.instance?.onMediaChanged(info)
+    }
+
+    private fun loadArtwork(md: MediaMetadata?): Bitmap? {
+        if (md == null) return null
+        val direct = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        if (direct != null) return direct.scaledDown(320)
+
+        val uriKeys = listOf(
+            MediaMetadata.METADATA_KEY_ALBUM_ART_URI,
+            MediaMetadata.METADATA_KEY_ART_URI,
+            MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI
+        )
+        for (key in uriKeys) {
+            val s = md.getString(key) ?: continue
+            try {
+                val uri = Uri.parse(s)
+                val scheme = uri.scheme ?: continue
+                if (scheme == "content" || scheme == "android.resource" || scheme == "file") {
+                    val bmp = contentResolver.openInputStream(uri)?.use { input ->
+                        BitmapFactory.decodeStream(input)
+                    }
+                    if (bmp != null) return bmp.scaledDown(320)
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    // ------------------------------------------------------------- notifications
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val sb = sbn ?: return
+        try {
+            val n = sb.notification ?: return
+            val pkg = sb.packageName ?: return
+
+            // 1) 자기 자신의 포그라운드 서비스 알림은 무시
+            if (pkg == packageName) return
+
+            // 2) 시스템 상주/진행률/그룹 요약 알림, 미디어 플레이어 알림은 제외
+            if (sb.isOngoing) return
+            val flags = n.flags
+            if (flags and Notification.FLAG_ONGOING_EVENT != 0) return
+            if (flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return
+            if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+            if (pkg in SYSTEM_SKIP_PACKAGES) return
+            if (n.visibility == Notification.VISIBILITY_SECRET) return
+
+            val extras: Bundle = n.extras ?: return
+
+            // 진행률(다운로드/업로드 등) 알림 제외
+            if (extras.containsKey(Notification.EXTRA_PROGRESS_MAX) &&
+                extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
+            ) return
+
+            // MediaSession 이 이미 표시 중인 미디어 플레이어 알림 제외
+            if (isMediaNotification(pkg, n, extras)) return
+
+            // 3) 모든 실제 앱 알림 표시 (카톡·LINE·문자·이메일·인스타그램 포함)
+            val isLine = pkg in LINE_PACKAGES
+            val isKakao = pkg in KAKAO_PACKAGES
+            val parsed = parseText(sb, n, extras, isLine, isKakao) ?: return
+
+            val icon = loadNotificationIcon(pkg, n)
+            val accent = accentFor(pkg, n.category)
+            val info = NotifInfo(
+                packageName = pkg,
+                appName = appLabelFor(pkg, n.category),
+                headline = parsed.first,
+                body = parsed.second,
+                accentColor = accent,
+                icon = icon,
+                pendingIntent = n.contentIntent,
+                postedAt = sb.postTime.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                isKakao = isKakao,
+                isLine = isLine
+            )
+            DynamicIslandService.instance?.onNotificationReceived(info)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to handle notification", e)
+        }
+    }
+
+    private fun isMediaNotification(pkg: String, n: Notification, extras: Bundle): Boolean {
+        if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return true
+        if (n.category == Notification.CATEGORY_TRANSPORT) return true
+        // 재생 중인 미디어 앱이 띄운 미디어 토큰 없는 알림(일부 구형 플레이어)도 걸러 냅니다.
+        if (pkg in activeMediaPackages() && n.category == null && extras.containsKey(Notification.EXTRA_ACTIONS)) return true
+        return false
+    }
+
+    private fun activeMediaPackages(): Set<String> =
+        try {
+            controllers.values.mapNotNull { it.packageName }.toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
+
+    /**
+     * 알림에서 보낸 사람(headline)과 내용(body)을 뽑아냅니다.
+     * MessagingStyle(EXTRA_MESSAGES, EXTRA_CONVERSATION_TITLE) → EXTRA_TEXT → EXTRA_BIG_TEXT 순서로 읽고
+     * 사진/스티커만 보낸 경우에는 기본 안내 문구를 사용합니다.
+     */
+    private fun parseText(
+        sbn: StatusBarNotification,
+        n: Notification,
+        extras: Bundle,
+        isLine: Boolean,
+        isKakao: Boolean
+    ): Pair<String, String>? {
+        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
+        val extraTitle = (extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString())?.trim().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val summary = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()?.trim().orEmpty()
+
+        var msgSender: String? = null
+        var msgText: String? = null
+
+        val raw = try {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        } catch (_: Exception) {
+            null
+        }
+        if (raw != null && raw.isNotEmpty()) {
+            for (i in raw.indices.reversed()) {
+                val b = raw[i] as? Bundle ?: continue
+                val t = b.getCharSequence("text")?.toString()?.trim().orEmpty()
+                if (t.isEmpty()) continue
+                msgText = t
+                msgSender = senderFromBundle(b)
+                break
+            }
+            if (msgText == null) {
+                // 사진/스티커처럼 텍스트가 비어 있는 마지막 메시지에서 보낸 사람만이라도 읽기
+                val last = raw.lastOrNull() as? Bundle
+                if (last != null) msgSender = senderFromBundle(last)
+            }
+        }
+
+        val rawBody = msgText?.takeIf { it.isNotEmpty() }
+            ?: text.takeIf { it.isNotEmpty() }
+            ?: bigText.takeIf { it.isNotEmpty() }
+            ?: summary.takeIf { it.isNotEmpty() && msgSender != null }
+
+        var body = rawBody ?: ""
+        if (body.isEmpty()) {
+            body = when {
+                isLine -> getString(R.string.notif_line_media_placeholder)
+                isKakao -> getString(R.string.notif_kakao_media_placeholder)
+                else -> getString(R.string.notif_generic_placeholder)
+            }
+        }
+
+        val senderName = msgSender?.trim()?.takeIf { it.isNotEmpty() && it != extraTitle }
+
+        val headline: String
+        val finalBody: String
+        if (convTitle.isNotEmpty() && convTitle != extraTitle) {
+            // 단체 채팅방: 방 이름을 제목으로, "보낸 사람: 내용"을 본문으로
+            headline = convTitle
+            finalBody = if (senderName != null) "$senderName: $body" else body
+        } else {
+            // 1:1 채팅 등: 보낸 사람(알림 제목) + 내용
+            headline = extraTitle.ifEmpty { senderName ?: getAppLabel(sbn.packageName ?: "") }
+            finalBody = if (senderName != null && senderName != headline) "$senderName: $body" else body
+        }
+
+        if (headline.isBlank() && finalBody.isBlank()) return null
+        return Pair(
+            headline.ifBlank { getAppLabel(sbn.packageName ?: "") },
+            finalBody
+        )
+    }
+
+    private fun senderFromBundle(b: Bundle): String? {
+        try {
+            val person: Person? = b.getParcelable("sender_person", Person::class.java)
+            val pName = person?.name?.toString()?.trim()
+            if (!pName.isNullOrEmpty()) return pName
+        } catch (_: Exception) {
+        }
+        return b.getCharSequence("sender")?.toString()?.trim()
+    }
+
+    private fun accentFor(pkg: String, category: String?): Int? = when {
+        pkg in LINE_PACKAGES -> IslandColors.LINE
+        pkg in KAKAO_PACKAGES -> IslandColors.KAKAO
+        pkg in INSTAGRAM_PACKAGES -> IslandColors.INSTAGRAM
+        pkg in EMAIL_PACKAGES || category == Notification.CATEGORY_EMAIL -> IslandColors.EMAIL
+        else -> null // 서비스에서 기본 포인트 색(#4DA3FF) 사용
+    }
+
+    private fun appLabelFor(pkg: String, category: String?): String = when {
+        pkg in LINE_PACKAGES -> getString(R.string.app_name_line)
+        pkg in KAKAO_PACKAGES -> getString(R.string.app_name_kakao)
+        pkg in INSTAGRAM_PACKAGES -> getString(R.string.app_name_instagram)
+        pkg == "com.google.android.gm" -> getString(R.string.app_name_gmail)
+        pkg == "com.microsoft.office.outlook" -> getString(R.string.app_name_outlook)
+        pkg == "com.nhn.android.mail" -> getString(R.string.app_name_naver_mail)
+        pkg == "com.yahoo.mobile.client.android.mail" -> getString(R.string.app_name_yahoo_mail)
+        pkg in SMS_PACKAGES -> getString(R.string.app_name_sms)
+        pkg in EMAIL_PACKAGES || category == Notification.CATEGORY_EMAIL -> getString(R.string.app_name_email)
+        else -> getAppLabel(pkg)
+    }
+
+    private fun getAppLabel(pkg: String): String {
+        if (pkg.isEmpty()) return ""
+        if (pkg in LINE_PACKAGES) return getString(R.string.app_name_line)
+        if (pkg in KAKAO_PACKAGES) return getString(R.string.app_name_kakao)
+        return try {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        } catch (_: Exception) {
+            pkg
+        }
+    }
+
+    private fun loadNotificationIcon(pkg: String, n: Notification): Bitmap? {
+        try {
+            val d = packageManager.getApplicationIcon(pkg)
+            drawableToBitmap(d, dp(96))?.let { return it }
+        } catch (_: Exception) {
+        }
+        try {
+            val icon = n.smallIcon
+            if (icon != null) {
+                val d = icon.loadDrawable(this)
+                drawableToBitmap(d, dp(96))?.let { return it }
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+}
