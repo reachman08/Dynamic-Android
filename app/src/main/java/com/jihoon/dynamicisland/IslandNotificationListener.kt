@@ -350,7 +350,7 @@ class IslandNotificationListener : NotificationListenerService() {
         if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return true
         if (n.category == Notification.CATEGORY_TRANSPORT) return true
         // 재생 중인 미디어 앱이 띄운 미디어 토큰 없는 알림(일부 구형 플레이어)도 걸러 냅니다.
-        if (pkg in activeMediaPackages() && n.category == null && extras.containsKey(Notification.EXTRA_ACTIONS)) return true
+        if (pkg in activeMediaPackages() && n.category == null && extras.containsKey("android.actions")) return true
         return false
     }
 

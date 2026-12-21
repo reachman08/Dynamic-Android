@@ -28,7 +28,6 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewOutlineProvider
-import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
@@ -39,7 +38,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import java.text.DateFormat
+import android.text.format.DateFormat
 import java.util.Date
 import kotlin.math.max
 import kotlin.math.min
@@ -327,21 +326,13 @@ class DynamicIslandService : Service() {
         btnPlay?.setOnClickListener { onPlayPauseTapped() }
         btnNext?.setOnClickListener { transport { it.skipToNext() } }
 
-        // 알약/카드 영역 밖의 터치는 아래 앱으로 통과시킵니다.
-        v.viewTreeObserver.addOnComputeInternalInsetsListener { info ->
-            val h = hostView
-            if (!visible || h == null || h.width <= 0 || h.height <= 0) {
-                info.touchableInsets = ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION
-                info.touchableRegion.setEmpty()
-            } else {
-                info.touchableInsets = ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION
-                info.touchableRegion.set(h.left, h.top, h.right, h.bottom)
-            }
-        }
-
+        // 창 크기를 알약/카드 크기와 똑같이 맞춰서, 그 바깥 화면 터치는 아래 앱으로 그대로 통과시킵니다.
+        val initW = max(1, dp(prefs.pillWidthDp))
+        val initH = max(1, dp(prefs.pillHeightDp))
+        val initCenterX = screenWidthPx() / 2f + dpF(prefs.offsetXDp.toFloat())
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            initW,
+            initH,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -350,8 +341,8 @@ class DynamicIslandService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = 0
+            x = (initCenterX - initW / 2f).toInt()
+            y = dp(prefs.offsetYDp)
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             fitInsetsTypes = 0
@@ -574,6 +565,18 @@ class DynamicIslandService : Service() {
                     v.alpha = 0f
                     currentCat = Cat.NONE
                     currentExpanded = false
+                    // 숨어 있을 때는 창을 1x1 픽셀로 줄여 아래 앱 터치를 막지 않게 합니다.
+                    val wlp = v.layoutParams as? WindowManager.LayoutParams
+                    if (wlp != null) {
+                        wlp.width = 1
+                        wlp.height = 1
+                        wlp.x = 0
+                        wlp.y = 0
+                        try {
+                            windowManager.updateViewLayout(v, wlp)
+                        } catch (_: Exception) {
+                        }
+                    }
                 }
                 v.animate().setListener(null)
             }
@@ -632,16 +635,20 @@ class DynamicIslandService : Service() {
     }
 
     private fun applyGeometry(w: Float, h: Float, radius: Float, stroke: Int?) {
+        val root = rootView ?: return
         val hv = hostView ?: return
-        val lp = hv.layoutParams
+        val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
         val newW = max(1, w.toInt())
         val newH = max(1, h.toInt())
+        val centerX = screenWidthPx() / 2f + dpF(prefs.offsetXDp.toFloat())
         lp.width = newW
         lp.height = newH
-        val centerX = screenWidthPx() / 2f + dpF(prefs.offsetXDp.toFloat())
-        lp.leftMargin = (centerX - newW / 2f).toInt()
-        lp.topMargin = dp(prefs.offsetYDp)
-        hv.layoutParams = lp
+        lp.x = (centerX - newW / 2f).toInt()
+        lp.y = dp(prefs.offsetYDp)
+        try {
+            windowManager.updateViewLayout(root, lp)
+        } catch (_: Exception) {
+        }
 
         hostBg?.cornerRadius = radius
         if (stroke != null) {
@@ -824,6 +831,7 @@ class DynamicIslandService : Service() {
         } catch (_: Exception) {
             ""
         }
+        // (android.text.format.DateFormat 사용)
 
         val iconView = notifIcon
         if (iconView != null) {
@@ -1129,7 +1137,7 @@ class DynamicIslandService : Service() {
             .setContentText(getString(R.string.service_notification_text))
             .setContentIntent(pi)
             .setOngoing(true)
-            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .build()
     }
