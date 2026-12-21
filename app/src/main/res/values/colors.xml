@@ -22,4 +22,19 @@
     <color name="island_instagram">#E1306C</color>
     <color name="island_email">#EA4335</color>
     <color name="island_default">#4DA3FF</color>
+
+    <!-- v1.1.0: 추가 브랜드 색 -->
+    <color name="island_pickle">#34C759</color>
+    <color name="island_muse">#8B5CF6</color>
+    <color name="island_gemini">#4285F4</color>
+    <color name="island_chatgpt">#10A37F</color>
+    <color name="island_claude">#D97757</color>
+    <color name="island_perplexity">#20B2AA</color>
+    <color name="island_youtube">#FF0000</color>
+    <color name="island_x">#1DA1F2</color>
+    <color name="island_whatsapp">#25D366</color>
+    <color name="island_telegram">#26A5E4</color>
+    <color name="island_discord">#5865F2</color>
+    <color name="island_slack">#4A154B</color>
+    <color name="island_lineworks">#00C73C</color>
 </resources>

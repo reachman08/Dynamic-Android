@@ -70,4 +70,43 @@
     <string name="notif_line_media_placeholder">Sent a photo or sticker</string>
     <string name="notif_kakao_media_placeholder">Sent a photo</string>
     <string name="notif_generic_placeholder">New notification</string>
+
+    <!-- v1.1.0: Notification apps manager -->
+    <string name="section_notif_apps">④ Notification apps</string>
+    <string name="notif_apps_hint">Choose which apps show notifications in the pill. All apps are on by default.</string>
+    <string name="notif_apps_manage_title">Manage notification apps</string>
+    <string name="notif_apps_status_all">Receiving notifications from all apps</string>
+    <string name="notif_apps_status_excluded">%1$d apps excluded · receiving all others</string>
+    <string name="notif_apps_status_off">App notifications off · music &amp; charging only</string>
+    <string name="notif_apps_dialog_title">Notification apps</string>
+    <string name="notif_apps_master">Receive all app notifications</string>
+    <string name="notif_apps_master_desc">Turn off to stop app notifications (music and charging still show).</string>
+    <string name="notif_apps_chips_hint">Quick select: tap to turn all matching apps on or off at once.</string>
+    <string name="notif_apps_search_hint">Search apps</string>
+    <string name="notif_apps_list_hint">Checked apps show notifications in the pill. Unchecked apps are hidden.</string>
+    <string name="notif_apps_empty">No apps found</string>
+    <string name="notif_apps_preset_not_found">%1$s is not installed</string>
+    <string name="btn_close">Close</string>
+
+    <string name="chip_pickle">Pickle</string>
+    <string name="chip_muse">Muse</string>
+    <string name="chip_gemini">Gemini</string>
+    <string name="chip_kakao">KakaoTalk</string>
+    <string name="chip_line">LINE</string>
+    <string name="chip_mail">Mail</string>
+    <string name="chip_insta">Insta</string>
+
+    <string name="app_name_pickle">Pickle</string>
+    <string name="app_name_muse">Muse</string>
+    <string name="app_name_gemini">Gemini</string>
+    <string name="app_name_chatgpt">ChatGPT</string>
+    <string name="app_name_claude">Claude</string>
+    <string name="app_name_perplexity">Perplexity</string>
+    <string name="app_name_youtube">YouTube</string>
+    <string name="app_name_x">X (Twitter)</string>
+    <string name="app_name_whatsapp">WhatsApp</string>
+    <string name="app_name_telegram">Telegram</string>
+    <string name="app_name_discord">Discord</string>
+    <string name="app_name_slack">Slack</string>
+    <string name="app_name_lineworks">LINE WORKS</string>
 </resources>

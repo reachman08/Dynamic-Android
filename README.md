@@ -1,11 +1,11 @@
 # Dynamic Android · 아이폰 다이나믹 아일랜드 스타일 안드로이드 앱
 
 안드로이드 폰 상단 **카메라 펀치홀 주변에 검은색 알약**을 띄워, 음악·알림·충전 상태를 아이폰 다이나믹 아일랜드처럼 보여 주는 앱입니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.1.0** / versionCode 2)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
-- 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 문자열 키 60개 100% 동기화
+- 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 모든 문자열 키 100% 동기화
 
 ---
 
@@ -30,20 +30,30 @@
   **이전 곡 / 재생·일시정지 / 다음 곡** (`MediaController.TransportControls` 로 실제 제어).
 - 카드를 다시 누르면 접히고, 음악이 멈추면 알약이 사라집니다(대기 중 숨기기 설정 시).
 
-### 3) 카톡·LINE·문자·이메일·인스타그램 **모든 앱 알림** (`IslandNotificationListener.onNotificationPosted`)
-- 카카오톡, LINE, 문자, 이메일(Gmail·Outlook·네이버 메일·야후 메일 등), 인스타그램을 포함한
+### 3) 카톡·LINE·문자·이메일·인스타그램·AI 앱 **모든 앱 알림** (`IslandNotificationListener.onNotificationPosted`)
+- 카카오톡, LINE, 문자, 이메일(Gmail·Outlook·네이버 메일·야후 메일 등), 인스타그램, **Pickle·Muse·Gemini·ChatGPT·Claude·Perplexity·YouTube·X·WhatsApp·Telegram·Discord·Slack·LINE WORKS**를 포함한
   **모든 실제 앱 알림**이 알약에서 부드럽게 넓어지며 발신자·내용 미리보기를 약 **4.5초** 표시합니다.
 - 알림 카드를 누르면 해당 알림의 `PendingIntent`(`contentIntent`)를 실행해 바로 그 앱으로 이동합니다.
 - **제외되는 알림**: 자기 자신(`com.jihoon.dynamicisland`)의 포그라운드 서비스 알림,
   시스템 상주/진행률 알림(`FLAG_ONGOING_EVENT`, `FLAG_FOREGROUND_SERVICE`, 그룹 요약, `android`, `com.android.systemui` 등),
-  MediaSession 이 이미 표시 중인 미디어 플레이어 알림.
+  MediaSession 이 이미 표시 중인 미디어 플레이어 알림, `VISIBILITY_SECRET` 알림.
+  (`VISIBILITY_PUBLIC` / `VISIBILITY_PRIVATE` 알림은 그대로 표시합니다.)
 - **MessagingStyle 파싱**: `EXTRA_MESSAGES`, `EXTRA_CONVERSATION_TITLE`, `EXTRA_BIG_TEXT`, `EXTRA_TEXT` 를 읽어
   1:1 톡과 단톡방 모두에서 **보낸 사람 이름 + 메시지 내용**을 깔끔하게 추출합니다.
   사진/스티커만 보내 내용이 비어 있으면 기본 안내 문구를 표시합니다.
-- **앱별 포인트 색 배지 + 테두리 + 앱 아이콘**:
+- **앱별 포인트 색 배지 + 테두리 + 앱 아이콘** (`IslandModels.kt` / `NotifBrands`):
   - LINE `#06C755`, 카카오톡 `#FEE500`, 인스타그램 `#E1306C`, 이메일 `#EA4335`, 기본 `#4DA3FF`
+  - Pickle `#34C759`, Muse `#8B5CF6`, Gemini `#4285F4` (패키지/라벨에 `pickle`·`muse`·`gemini` 가 들어 있으면 인식)
+  - ChatGPT `#10A37F`, Claude `#D97757`, Perplexity `#20B2AA`, YouTube `#FF0000`, X `#1DA1F2`
+  - WhatsApp `#25D366`, Telegram `#26A5E4`, Discord `#5865F2`, Slack `#4A154B`, LINE WORKS(`com.worksmobile.*`) `#00C73C`
   - `PackageManager.getApplicationIcon` (없으면 `notification.smallIcon`)으로 앱 아이콘을 읽어
     앱 색 둥근 배지에 넣고, 알림 카드 테두리도 같은 색으로 강조합니다.
+- **알림 받을 앱 관리 (v1.1.0)**: 메인 화면 **④ 알림 받을 앱 → 알림 받을 앱 관리**에서
+  - `모든 일반 앱 알림 받기` 스위치(기본 ON),
+  - 빠른 선택 칩(`Pickle` · `Muse` · `Gemini` · `카톡` · `LINE` · `메일` · `인스타`),
+  - 앱 이름 검색 + 설치된 앱 체크박스로 앱별 알림을 켜고 끌 수 있습니다.
+  - 끈 앱은 `SharedPreferences`(`excluded_notif_pkgs`)에 저장되며, 기본값은 모든 일반 앱 ON입니다.
+  - Android 11+ 패키지 가시성은 `AndroidManifest.xml` 의 `<queries>`(LAUNCHER) 로 처리해 별도 권한(`QUERY_ALL_PACKAGES`)이 필요 없습니다.
 
 ### 4) 충전·배터리 (`BatteryReceiver.kt`)
 - `ACTION_POWER_CONNECTED` / `ACTION_BATTERY_CHANGED` 를 감지하면 알약에
@@ -57,6 +67,16 @@
   - **카톡/LINE 알림 테스트** → 카카오톡 / LINE / 일반 앱 알림 중 골라서 미리보기
   - **충전 테스트** → 초록 번개 + % 애니메이션
   - **펼치기 테스트** → 미디어 카드 펼침/접힘 애니메이션 (재생 중이 아니면 미리보기 카드)
+- ④ **알림 받을 앱 관리**: 설치된 앱 목록에서 알림을 켜고 끌 수 있는 화면 (v1.1.0)
+
+### 6) 부드러운 애니메이션 (v1.1.0)
+- **창 재배치 최소화**: 예전에는 전환 애니메이션의 매 프레임마다 `WindowManager.updateViewLayout()` 를 호출해 끊김이 있었습니다.
+  이제 전환을 시작할 때만 창을 여유 있는 "박스" 크기로 한 번 키우고, 애니메이션 중에는 `hostView` 의 크기·라운드·투명도만 바꿉니다.
+  끝나면 정확한 최종 크기로 한 번만 줄여 카드 바깥 터치가 아래 앱으로 그대로 전달됩니다.
+- **펼침/접힘 곡선**: 펼침은 살짝 스프링(오버슈트) ~380ms, 접힘은 부드러운 감속(PathInterpolator) ~320ms,
+  전환 중에는 내용을 하드웨어 레이어로 올리고 나가는 내용(0~45%)과 들어오는 내용(35~100%)을 부드럽게 교차 페이드합니다.
+- **카메라 구멍으로 빨려 들어가는 숨김/등장**: 숨길 때는 글자·아이콘이 먼저 사라지고 검은 알약이 카메라 쪽으로 작아지며(약 28dp 점) 빨려 들어갑니다.
+  다시 나타날 때는 같은 점에서 카메라 구멍 안쪽에서 밀려 나오듯 스프링으로 펼쳐집니다. 숨김 애니메이션 중에는 창을 건드리지 않고, 끝난 뒤에만 1×1 px 로 줄입니다.
 
 ---
 
@@ -83,7 +103,7 @@ android-dynamic-island/
 ├─ .github/workflows/build-apk.yml     # GitHub Actions: Java 17 + Gradle 8.10.2 → assembleDebug → APK 업로드
 ├─ build.gradle.kts / settings.gradle.kts / gradle.properties
 └─ app/
-   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.0.0
+   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.1.0 (versionCode 2)
    └─ src/main/
       ├─ AndroidManifest.xml
       ├─ java/com/jihoon/dynamicisland/

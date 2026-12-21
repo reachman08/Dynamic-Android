@@ -37,6 +37,31 @@ class IslandPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_HIDE_WHEN_IDLE, DEFAULT_HIDE_WHEN_IDLE)
         set(value) = prefs.edit().putBoolean(KEY_HIDE_WHEN_IDLE, value).apply()
 
+    /** 모든 일반 앱 알림을 받을지 여부 (v1.1.0, 기본 ON) */
+    var notifAppsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_APPS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_APPS_ENABLED, value).apply()
+
+    /** 알림을 끈 앱 패키지 목록. 비어 있으면 모든 일반 앱 알림을 받습니다. */
+    val excludedNotificationPackages: Set<String>
+        get() = prefs.getStringSet(KEY_EXCLUDED_NOTIF_PKGS, emptySet())?.toSet() ?: emptySet()
+
+    /** 이 패키지의 알림을 다이나믹 아일랜드에 보여 줄지 여부 */
+    fun isNotificationAllowed(pkg: String): Boolean =
+        notifAppsEnabled && pkg !in excludedNotificationPackages
+
+    /** 앱 하나의 알림을 켜거나 끕니다. (excluded = true 이면 끔) */
+    fun setNotificationExcluded(pkg: String, excluded: Boolean) {
+        setNotificationExcludedPackages(listOf(pkg), excluded)
+    }
+
+    /** 여러 앱의 알림을 한 번에 켜거나 끕니다. (excluded = true 이면 모두 끔) */
+    fun setNotificationExcludedPackages(pkgs: Collection<String>, excluded: Boolean) {
+        val current = excludedNotificationPackages.toMutableSet()
+        if (excluded) current.addAll(pkgs) else current.removeAll(pkgs.toSet())
+        prefs.edit().putStringSet(KEY_EXCLUDED_NOTIF_PKGS, current).apply()
+    }
+
     fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
     }
@@ -52,6 +77,8 @@ class IslandPrefs(context: Context) {
         private const val KEY_PILL_WIDTH = "pill_width"
         private const val KEY_PILL_HEIGHT = "pill_height"
         private const val KEY_HIDE_WHEN_IDLE = "hide_when_idle"
+        private const val KEY_NOTIF_APPS_ENABLED = "notif_apps_enabled"
+        private const val KEY_EXCLUDED_NOTIF_PKGS = "excluded_notif_pkgs"
 
         const val DEFAULT_OFFSET_X = 0
         const val DEFAULT_OFFSET_Y = 8

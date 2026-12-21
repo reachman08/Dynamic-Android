@@ -61,6 +61,7 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val prefs by lazy { IslandPrefs(this) }
     private val controllers = LinkedHashMap<MediaSession.Token, MediaController>()
     private val callbacks = HashMap<MediaSession.Token, MediaController.Callback>()
     private var componentName: ComponentName? = null
@@ -302,6 +303,10 @@ class IslandNotificationListener : NotificationListenerService() {
             // 1) 자기 자신의 포그라운드 서비스 알림은 무시
             if (pkg == packageName) return
 
+            // 1-b) '알림 받을 앱 관리'에서 끈 앱(또는 '모든 일반 앱 알림 받기'가 꺼진 경우)은 무시
+            //      기본값은 모두 ON(제외 목록 비어 있음)이라 기존 동작 그대로입니다.
+            if (!prefs.isNotificationAllowed(pkg)) return
+
             // 2) 시스템 상주/진행률/그룹 요약 알림, 미디어 플레이어 알림은 제외
             if (sb.isOngoing) return
             val flags = n.flags
@@ -309,6 +314,7 @@ class IslandNotificationListener : NotificationListenerService() {
             if (flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return
             if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return
             if (pkg in SYSTEM_SKIP_PACKAGES) return
+            // VISIBILITY_PUBLIC / VISIBILITY_PRIVATE 알림은 그대로 보여 주고, VISIBILITY_SECRET 만 건너뜁니다.
             if (n.visibility == Notification.VISIBILITY_SECRET) return
 
             val extras: Bundle = n.extras ?: return
@@ -321,16 +327,22 @@ class IslandNotificationListener : NotificationListenerService() {
             // MediaSession 이 이미 표시 중인 미디어 플레이어 알림 제외
             if (isMediaNotification(pkg, n, extras)) return
 
-            // 3) 모든 실제 앱 알림 표시 (카톡·LINE·문자·이메일·인스타그램 포함)
+            // 3) 모든 실제 앱 알림 표시 (카톡·LINE·문자·이메일·인스타그램·Pickle·Muse·Gemini 등)
             val isLine = pkg in LINE_PACKAGES
             val isKakao = pkg in KAKAO_PACKAGES
             val parsed = parseText(sb, n, extras, isLine, isKakao) ?: return
 
+            val rawLabel = getAppLabel(pkg)
+            val brand = NotifBrands.match(pkg, rawLabel)
+            if (brand != null) {
+                // AI 비서 브랜드 알림은 앱·제목만 짧게 디버그 로그로 남깁니다 (내용은 기록하지 않음).
+                Log.d(TAG, "brand notification: ${brand.name} pkg=$pkg vis=${n.visibility} title=${parsed.first}")
+            }
             val icon = loadNotificationIcon(pkg, n)
-            val accent = accentFor(pkg, n.category)
+            val accent = accentFor(pkg, n.category, brand)
             val info = NotifInfo(
                 packageName = pkg,
-                appName = appLabelFor(pkg, n.category),
+                appName = appLabelFor(pkg, n.category, brand),
                 headline = parsed.first,
                 body = parsed.second,
                 accentColor = accent,
@@ -449,15 +461,17 @@ class IslandNotificationListener : NotificationListenerService() {
         return b.getCharSequence("sender")?.toString()?.trim()
     }
 
-    private fun accentFor(pkg: String, category: String?): Int? = when {
+    private fun accentFor(pkg: String, category: String?, brand: NotifBrand?): Int? = when {
         pkg in LINE_PACKAGES -> IslandColors.LINE
         pkg in KAKAO_PACKAGES -> IslandColors.KAKAO
         pkg in INSTAGRAM_PACKAGES -> IslandColors.INSTAGRAM
-        pkg in EMAIL_PACKAGES || category == Notification.CATEGORY_EMAIL -> IslandColors.EMAIL
+        pkg in EMAIL_PACKAGES -> IslandColors.EMAIL
+        brand != null -> brand.accent
+        category == Notification.CATEGORY_EMAIL -> IslandColors.EMAIL
         else -> null // 서비스에서 기본 포인트 색(#4DA3FF) 사용
     }
 
-    private fun appLabelFor(pkg: String, category: String?): String = when {
+    private fun appLabelFor(pkg: String, category: String?, brand: NotifBrand?): String = when {
         pkg in LINE_PACKAGES -> getString(R.string.app_name_line)
         pkg in KAKAO_PACKAGES -> getString(R.string.app_name_kakao)
         pkg in INSTAGRAM_PACKAGES -> getString(R.string.app_name_instagram)
@@ -466,7 +480,9 @@ class IslandNotificationListener : NotificationListenerService() {
         pkg == "com.nhn.android.mail" -> getString(R.string.app_name_naver_mail)
         pkg == "com.yahoo.mobile.client.android.mail" -> getString(R.string.app_name_yahoo_mail)
         pkg in SMS_PACKAGES -> getString(R.string.app_name_sms)
-        pkg in EMAIL_PACKAGES || category == Notification.CATEGORY_EMAIL -> getString(R.string.app_name_email)
+        pkg in EMAIL_PACKAGES -> getString(R.string.app_name_email)
+        brand != null -> getString(brand.labelRes)
+        category == Notification.CATEGORY_EMAIL -> getString(R.string.app_name_email)
         else -> getAppLabel(pkg)
     }
 

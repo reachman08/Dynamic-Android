@@ -70,4 +70,43 @@
     <string name="notif_line_media_placeholder">사진이나 스티커를 보냈습니다</string>
     <string name="notif_kakao_media_placeholder">사진을 보냈습니다</string>
     <string name="notif_generic_placeholder">새 알림이 도착했습니다</string>
+
+    <!-- v1.1.0: 알림 받을 앱 관리 -->
+    <string name="section_notif_apps">④ 알림 받을 앱</string>
+    <string name="notif_apps_hint">알약에 알림을 표시할 앱을 골라요. 기본은 모든 앱이에요.</string>
+    <string name="notif_apps_manage_title">알림 받을 앱 관리</string>
+    <string name="notif_apps_status_all">모든 일반 앱 알림 받는 중</string>
+    <string name="notif_apps_status_excluded">%1$d개 앱 제외 · 나머지 앱 알림 받는 중</string>
+    <string name="notif_apps_status_off">앱 알림 꺼짐 · 음악·충전만 표시</string>
+    <string name="notif_apps_dialog_title">알림 받을 앱 관리</string>
+    <string name="notif_apps_master">모든 일반 앱 알림 받기</string>
+    <string name="notif_apps_master_desc">끄면 앱 알림은 받지 않고 음악·충전만 표시해요.</string>
+    <string name="notif_apps_chips_hint">빠른 선택 · 누르면 해당 앱들의 알림을 한 번에 켜고 꺼요.</string>
+    <string name="notif_apps_search_hint">앱 이름 검색</string>
+    <string name="notif_apps_list_hint">체크한 앱의 알림을 알약에 보여 줘요. 체크를 풀면 그 앱 알림은 숨겨요.</string>
+    <string name="notif_apps_empty">찾는 앱이 없어요</string>
+    <string name="notif_apps_preset_not_found">%1$s 앱을 찾을 수 없어요</string>
+    <string name="btn_close">닫기</string>
+
+    <string name="chip_pickle">Pickle</string>
+    <string name="chip_muse">Muse</string>
+    <string name="chip_gemini">Gemini</string>
+    <string name="chip_kakao">카톡</string>
+    <string name="chip_line">LINE</string>
+    <string name="chip_mail">메일</string>
+    <string name="chip_insta">인스타</string>
+
+    <string name="app_name_pickle">Pickle</string>
+    <string name="app_name_muse">Muse</string>
+    <string name="app_name_gemini">Gemini</string>
+    <string name="app_name_chatgpt">ChatGPT</string>
+    <string name="app_name_claude">Claude</string>
+    <string name="app_name_perplexity">Perplexity</string>
+    <string name="app_name_youtube">YouTube</string>
+    <string name="app_name_x">X (트위터)</string>
+    <string name="app_name_whatsapp">WhatsApp</string>
+    <string name="app_name_telegram">Telegram</string>
+    <string name="app_name_discord">Discord</string>
+    <string name="app_name_slack">Slack</string>
+    <string name="app_name_lineworks">LINE WORKS</string>
 </resources>
