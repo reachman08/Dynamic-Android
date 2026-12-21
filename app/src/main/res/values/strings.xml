@@ -109,4 +109,10 @@
     <string name="app_name_discord">Discord</string>
     <string name="app_name_slack">Slack</string>
     <string name="app_name_lineworks">LINE WORKS</string>
+
+    <!-- v1.1.1: Screenshots &amp; screen recording -->
+    <string name="section_capture">⑤ Screenshots &amp; recording</string>
+    <string name="capture_hint">Screenshot and screen-recording alerts never appear in the pill, and the pill hides itself automatically while the screen is being recorded.</string>
+    <string name="pref_hide_in_capture">Hide the pill from screenshots and recordings</string>
+    <string name="pref_hide_in_capture_desc">If your phone supports it, the pill is left out of screenshots and recordings. Turn this off if screenshots show a black box.</string>
 </resources>

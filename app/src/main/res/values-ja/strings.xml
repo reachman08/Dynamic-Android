@@ -109,4 +109,10 @@
     <string name="app_name_discord">Discord</string>
     <string name="app_name_slack">Slack</string>
     <string name="app_name_lineworks">LINE WORKS</string>
+
+    <!-- v1.1.1: スクリーンショット・画面録画 -->
+    <string name="section_capture">⑤ スクリーンショット・画面録画</string>
+    <string name="capture_hint">スクリーンショット・画面録画の通知はピルに表示されず、画面録画中はピルが自動で隠れます。</string>
+    <string name="pref_hide_in_capture">スクリーンショット・録画でピルを隠す</string>
+    <string name="pref_hide_in_capture_desc">スマホが対応していれば、スクリーンショットや録画にピルを映しません。スクショに黒い四角が写る場合はオフにしてください。</string>
 </resources>

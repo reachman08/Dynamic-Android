@@ -1,7 +1,7 @@
 # Dynamic Android · 아이폰 다이나믹 아일랜드 스타일 안드로이드 앱
 
 안드로이드 폰 상단 **카메라 펀치홀 주변에 검은색 알약**을 띄워, 음악·알림·충전 상태를 아이폰 다이나믹 아일랜드처럼 보여 주는 앱입니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.1.0** / versionCode 2)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.1.1** / versionCode 3)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
@@ -38,6 +38,9 @@
   시스템 상주/진행률 알림(`FLAG_ONGOING_EVENT`, `FLAG_FOREGROUND_SERVICE`, 그룹 요약, `android`, `com.android.systemui` 등),
   MediaSession 이 이미 표시 중인 미디어 플레이어 알림, `VISIBILITY_SECRET` 알림.
   (`VISIBILITY_PUBLIC` / `VISIBILITY_PRIVATE` 알림은 그대로 표시합니다.)
+- **스크린샷·화면 녹화 알림 차단 (v1.1.1)**: 삼성 `smartcapture`·`scrollcapture`·`screenrecorder` 등 캡처·녹화 도구 패키지, 패키지 이름에 `smartcapture`·`scrollcapture`·`screenrecord`·`screencapture`·`screenshot` 이 들어간 앱,
+  채널 ID·태그에 스크린샷/녹화 단어(`screenshot`, `screen_capture`, `screen_record`, `스크린샷`, `화면 캡처`, `화면 녹화`, `スクリーンショット`, `画面収録`, `画面録画` 등)가 있는 알림은 아일랜드에 절대 뜨지 않습니다.
+  카톡·LINE·Gmail·인스타그램처럼 대화 본문에 "screenshot" 이라는 말이 있는 일반 알림은 그대로 표시됩니다(본문은 판단에 쓰지 않음).
 - **MessagingStyle 파싱**: `EXTRA_MESSAGES`, `EXTRA_CONVERSATION_TITLE`, `EXTRA_BIG_TEXT`, `EXTRA_TEXT` 를 읽어
   1:1 톡과 단톡방 모두에서 **보낸 사람 이름 + 메시지 내용**을 깔끔하게 추출합니다.
   사진/스티커만 보내 내용이 비어 있으면 기본 안내 문구를 표시합니다.
@@ -68,6 +71,8 @@
   - **충전 테스트** → 초록 번개 + % 애니메이션
   - **펼치기 테스트** → 미디어 카드 펼침/접힘 애니메이션 (재생 중이 아니면 미리보기 카드)
 - ④ **알림 받을 앱 관리**: 설치된 앱 목록에서 알림을 켜고 끌 수 있는 화면 (v1.1.0)
+- ⑤ **스크린샷 · 화면 녹화**: 스크린샷·녹화 알림 차단과 녹화 중 자동 숨김은 항상 동작하고, 선택 스위치 **"스크린샷·녹화에서 아일랜드 가리기"**(기본 OFF, v1.1.1)로 오버레이 창에 `FLAG_SECURE` 를 붙일 수 있습니다.
+  폰/ROM 에 따라 캡처에 검은 네모가 찍히거나 캡처가 막힐 수 있어, 그럴 때는 스위치를 끄면 됩니다.
 
 ### 6) 부드러운 애니메이션 (v1.1.0)
 - **창 재배치 최소화**: 예전에는 전환 애니메이션의 매 프레임마다 `WindowManager.updateViewLayout()` 를 호출해 끊김이 있었습니다.
@@ -77,6 +82,12 @@
   전환 중에는 내용을 하드웨어 레이어로 올리고 나가는 내용(0~45%)과 들어오는 내용(35~100%)을 부드럽게 교차 페이드합니다.
 - **카메라 구멍으로 빨려 들어가는 숨김/등장**: 숨길 때는 글자·아이콘이 먼저 사라지고 검은 알약이 카메라 쪽으로 작아지며(약 28dp 점) 빨려 들어갑니다.
   다시 나타날 때는 같은 점에서 카메라 구멍 안쪽에서 밀려 나오듯 스프링으로 펼쳐집니다. 숨김 애니메이션 중에는 창을 건드리지 않고, 끝난 뒤에만 1×1 px 로 줄입니다.
+
+### 7) 스크린샷 · 화면 녹화 방해 방지 (v1.1.1, `IslandNotificationListener.kt` + `DynamicIslandService.kt`)
+- **캡처·녹화 알림 완전 차단**: `CAPTURE_PACKAGES`(삼성 `com.samsung.android.app.smartcapture`·`scrollcapture`·`screenrecorder`·`capture`, `com.miui.screenrecorder`, `com.oneplus.screenrecord`, `com.coloros.screenrecorder`, `com.oplus.screenrecorder`, `com.huawei.screenrecorder`, `com.asus.screenrecorder`, `com.sonymobile.screenrecording`, `com.lge.screenrecord` 등)와 패키지·채널·태그 키워드로 스크린샷/녹화 알림을 걸러 아일랜드에 표시하지 않습니다.
+- **화면 녹화 중 자동 숨김**: 녹화 앱·시스템 UI(`com.android.systemui`)의 ongoing 알림이나 `screen_record` 채널·`화면 녹화`·`画面収録`·`Screen recording` 같은 문구로 녹화 중을 감지하면(`onNotificationPosted` / `onNotificationRemoved` / `onListenerConnected` 의 `activeNotifications`),
+  `DynamicIslandService.setScreenRecordingActive(true)` 로 알약을 **애니메이션 없이 즉시** 숨깁니다. 녹화가 끝나면 원래 상태(음악·알림·충전)로 자동 복귀합니다. 새로 시작된 서비스도 `IslandNotificationListener.isScreenRecordingActive` 를 이어받습니다.
+- **캡처에서 가리기 스위치(`hide_in_capture`, 기본 OFF)**: 켜면 오버레이 창에 `WindowManager.LayoutParams.FLAG_SECURE` 를 붙여(런타임에 바로 반영) 지원되는 기기에서 스크린샷·녹화에 알약이 찍히지 않게 합니다.
 
 ---
 
@@ -103,13 +114,13 @@ android-dynamic-island/
 ├─ .github/workflows/build-apk.yml     # GitHub Actions: Java 17 + Gradle 8.10.2 → assembleDebug → APK 업로드
 ├─ build.gradle.kts / settings.gradle.kts / gradle.properties
 └─ app/
-   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.1.0 (versionCode 2)
+   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.1.1 (versionCode 3)
    └─ src/main/
       ├─ AndroidManifest.xml
       ├─ java/com/jihoon/dynamicisland/
-      │  ├─ DynamicIslandService.kt     # 오버레이 알약/카드 + 전환 애니메이션 + 터치 영역
-      │  ├─ IslandNotificationListener.kt # MediaSession + 모든 알림 파싱 + 앱별 배지
-      │  ├─ IslandPrefs.kt              # X/Y/너비/높이/대기 중 숨김 SharedPreferences
+      │  ├─ DynamicIslandService.kt     # 오버레이 알약/카드 + 전환 애니메이션 + 녹화 중 숨김 + FLAG_SECURE
+      │  ├─ IslandNotificationListener.kt # MediaSession + 모든 알림 파싱 + 앱별 배지 + 캡처·녹화 알림 차단
+      │  ├─ IslandPrefs.kt              # X/Y/너비/높이/대기 중 숨김/캡처에서 가리기 SharedPreferences
       │  ├─ BatteryReceiver.kt          # 충전·배터리 브로드캐스트
       │  ├─ MainActivity.kt             # 권한·슬라이더·테스트 버튼
       │  ├─ WaveformView.kt             # 접힌 알약의 애니메이션 파형

@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     private lateinit var txtValueWidth: TextView
     private lateinit var txtValueHeight: TextView
     private lateinit var switchHideWhenIdle: Switch
+    private lateinit var switchHideInCapture: Switch
     private lateinit var btnTestNotification: TextView
     private lateinit var btnTestCharging: TextView
     private lateinit var btnTestExpand: TextView
@@ -91,6 +92,7 @@ class MainActivity : Activity() {
         txtValueWidth = findViewById(R.id.txtValueWidth)
         txtValueHeight = findViewById(R.id.txtValueHeight)
         switchHideWhenIdle = findViewById(R.id.switchHideWhenIdle)
+        switchHideInCapture = findViewById(R.id.switchHideInCapture)
         btnTestNotification = findViewById(R.id.btnTestNotification)
         btnTestCharging = findViewById(R.id.btnTestCharging)
         btnTestExpand = findViewById(R.id.btnTestExpand)
@@ -109,6 +111,11 @@ class MainActivity : Activity() {
 
         switchHideWhenIdle.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingUi) prefs.hideWhenIdle = isChecked
+        }
+
+        // v1.1.1: 캡처·녹화에서 아일랜드 가리기(FLAG_SECURE) 스위치
+        switchHideInCapture.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.hideInCapture = isChecked
         }
 
         btnTestNotification.setOnClickListener { showNotificationTestDialog() }
@@ -230,6 +237,7 @@ class MainActivity : Activity() {
 
         updatingUi = true
         switchHideWhenIdle.isChecked = prefs.hideWhenIdle
+        switchHideInCapture.isChecked = prefs.hideInCapture
         updatingUi = false
 
         updateValueLabels()

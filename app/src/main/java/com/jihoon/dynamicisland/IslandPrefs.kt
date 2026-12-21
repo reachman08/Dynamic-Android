@@ -37,6 +37,15 @@ class IslandPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_HIDE_WHEN_IDLE, DEFAULT_HIDE_WHEN_IDLE)
         set(value) = prefs.edit().putBoolean(KEY_HIDE_WHEN_IDLE, value).apply()
 
+    /**
+     * 스크린샷·화면 녹화에서 아일랜드를 가릴지 여부 (v1.1.1, 기본 OFF)
+     * true 이면 오버레이 창에 FLAG_SECURE 를 붙여 캡처 화면에 알약이 찍히지 않게 합니다.
+     * (폰/ROM 에 따라 캡처 영역이 검게 나오거나 캡처 자체가 막힐 수 있어 기본은 꺼 둡니다.)
+     */
+    var hideInCapture: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_IN_CAPTURE, DEFAULT_HIDE_IN_CAPTURE)
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_IN_CAPTURE, value).apply()
+
     /** 모든 일반 앱 알림을 받을지 여부 (v1.1.0, 기본 ON) */
     var notifAppsEnabled: Boolean
         get() = prefs.getBoolean(KEY_NOTIF_APPS_ENABLED, true)
@@ -79,12 +88,14 @@ class IslandPrefs(context: Context) {
         private const val KEY_HIDE_WHEN_IDLE = "hide_when_idle"
         private const val KEY_NOTIF_APPS_ENABLED = "notif_apps_enabled"
         private const val KEY_EXCLUDED_NOTIF_PKGS = "excluded_notif_pkgs"
+        const val KEY_HIDE_IN_CAPTURE = "hide_in_capture"
 
         const val DEFAULT_OFFSET_X = 0
         const val DEFAULT_OFFSET_Y = 8
         const val DEFAULT_PILL_WIDTH = 132
         const val DEFAULT_PILL_HEIGHT = 36
         const val DEFAULT_HIDE_WHEN_IDLE = false
+        const val DEFAULT_HIDE_IN_CAPTURE = false
 
         const val MIN_OFFSET_X = -80
         const val MAX_OFFSET_X = 80

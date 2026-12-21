@@ -109,4 +109,10 @@
     <string name="app_name_discord">Discord</string>
     <string name="app_name_slack">Slack</string>
     <string name="app_name_lineworks">LINE WORKS</string>
+
+    <!-- v1.1.1: 스크린샷 · 화면 녹화 -->
+    <string name="section_capture">⑤ 스크린샷 · 화면 녹화</string>
+    <string name="capture_hint">스크린샷·화면 녹화 알림은 알약에 뜨지 않고, 화면 녹화 중에는 알약이 자동으로 숨어요.</string>
+    <string name="pref_hide_in_capture">스크린샷·녹화에서 아일랜드 가리기</string>
+    <string name="pref_hide_in_capture_desc">폰이 지원하면 스크린샷과 녹화 화면에 알약이 보이지 않게 해요. 스크린샷에 검은 네모가 찍히면 이 스위치를 꺼 주세요.</string>
 </resources>

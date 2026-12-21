@@ -149,6 +149,10 @@ class DynamicIslandService : Service() {
     private var lastCharging: Boolean = false
     private var lastCountedLevel: Int = Int.MIN_VALUE
 
+    /** v1.1.1: 화면 녹화가 진행 중이면 알약을 완전히 숨김 */
+    @Volatile
+    private var screenRecordingActive: Boolean = IslandNotificationListener.isScreenRecordingActive
+
     // 애니메이터와 타이머
     private var sizeAnimator: ValueAnimator? = null
     private var hideAnimator: ValueAnimator? = null
@@ -168,8 +172,11 @@ class DynamicIslandService : Service() {
         }
     }
 
-    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        if (rootView != null) applyMode()
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (rootView != null) {
+            if (key == null || key == IslandPrefs.KEY_HIDE_IN_CAPTURE) applyCapturePolicy()
+            applyMode()
+        }
     }
 
     // ---------------------------------------------------------------- lifecycle
@@ -180,6 +187,9 @@ class DynamicIslandService : Service() {
         isRunning = true
         prefs = IslandPrefs(this)
         windowManager = getSystemService(WindowManager::class.java)
+
+        // v1.1.1: 서비스가 새로 시작될 때도 현재 화면 녹화 상태를 이어받습니다.
+        screenRecordingActive = IslandNotificationListener.isScreenRecordingActive
 
         createNotificationChannel()
         startForeground(FOREGROUND_NOTIFICATION_ID, buildForegroundNotification())
@@ -350,10 +360,7 @@ class DynamicIslandService : Service() {
             initW,
             initH,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            overlayWindowFlags(),
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -377,6 +384,49 @@ class DynamicIslandService : Service() {
     }
 
     // -------------------------------------------------------------- public API
+
+    /** v1.1.1: 오버레이 창 플래그. '캡처·녹화에서 가리기'가 켜져 있으면 FLAG_SECURE 를 더합니다. */
+    private fun overlayWindowFlags(): Int {
+        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        if (prefs.hideInCapture) flags = flags or WindowManager.LayoutParams.FLAG_SECURE
+        return flags
+    }
+
+    /** v1.1.1: '캡처·녹화에서 가리기' 스위치가 바뀌면 이미 떠 있는 창의 FLAG_SECURE 를 바로 갱신합니다. */
+    private fun applyCapturePolicy() {
+        val root = rootView ?: return
+        val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
+        val want = prefs.hideInCapture
+        val has = (lp.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        if (want == has) return
+        lp.flags = if (want) {
+            lp.flags or WindowManager.LayoutParams.FLAG_SECURE
+        } else {
+            lp.flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
+        }
+        try {
+            windowManager.updateViewLayout(root, lp)
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * v1.1.1: 화면 녹화 시작/종료를 알려 줍니다.
+     * true 이면 애니메이션 없이 바로 알약을 숨겨 녹화 화면에 찍히지 않게 하고,
+     * false 이면 평소 상태로 돌아갑니다.
+     */
+    fun setScreenRecordingActive(active: Boolean) {
+        if (screenRecordingActive == active) return
+        screenRecordingActive = active
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (rootView != null) applyMode()
+        } else {
+            handler.post { if (rootView != null) applyMode() }
+        }
+    }
 
     /** IslandNotificationListener 에서 미디어 세션이 바뀔 때 호출 */
     fun onMediaChanged(info: MediaInfo?) {
@@ -412,6 +462,8 @@ class DynamicIslandService : Service() {
     // ------------------------------------------------------------------ mode
 
     private fun computeMode(): Mode {
+        // v1.1.1: 화면 녹화 중에는 어떤 알림·음악·충전보다도 우선해서 숨깁니다. (기능 자체를 막지는 않음)
+        if (screenRecordingActive) return Mode.HIDDEN
         if (notification != null) return Mode.NOTIFICATION
         if (chargingLevel != null) return Mode.CHARGING
         if (demoActive) return Mode.DEMO_EXPANDED
@@ -432,6 +484,7 @@ class DynamicIslandService : Service() {
 
     private fun applyMode() {
         val root = rootView ?: return
+        applyCapturePolicy()
         val mode = computeMode()
         displayMode = mode
 
@@ -440,7 +493,8 @@ class DynamicIslandService : Service() {
             stopBolt()
             chargingPercentAnimator?.cancel()
             compactWave?.setPlaying(false)
-            hideOverlay()
+            // 화면 녹화로 숨기는 경우에는 녹화 화면에 남지 않도록 애니메이션 없이 즉시 숨깁니다.
+            hideOverlay(immediate = screenRecordingActive)
             return
         }
 
@@ -714,7 +768,7 @@ class DynamicIslandService : Service() {
         anim.start()
     }
 
-    private fun hideOverlay() {
+    private fun hideOverlay(immediate: Boolean = false) {
         val v = rootView ?: return
         val hv = hostView ?: return
         if (!visible) {
@@ -722,6 +776,7 @@ class DynamicIslandService : Service() {
             v.alpha = 0f
             currentCat = Cat.NONE
             currentExpanded = false
+            if (immediate) shrinkWindowToPoint(v)
             return
         }
         visible = false
@@ -732,6 +787,18 @@ class DynamicIslandService : Service() {
         hideAnimator?.cancel()
         hideAnimator = null
         v.animate().cancel()
+
+        if (immediate) {
+            // v1.1.1: 화면 녹화가 막 시작된 경우에는 녹화 화면에 찍히지 않도록 애니메이션 없이 바로 숨깁니다.
+            hv.setLayerType(View.LAYER_TYPE_NONE, null)
+            resetHostTransform()
+            v.visibility = View.INVISIBLE
+            v.alpha = 0f
+            currentCat = Cat.NONE
+            currentExpanded = false
+            shrinkWindowToPoint(v)
+            return
+        }
 
         // 카메라 구멍 속으로 빨려 들어가는 숨김 애니메이션:
         // 창은 전혀 건드리지 않고 hostView 를 카메라 쪽으로 작아지게만 만든 뒤,
@@ -777,22 +844,26 @@ class DynamicIslandService : Service() {
                     currentExpanded = false
                     resetHostTransform()
                     // 숨는 동안 창은 그대로 두었다가, 다 끝난 지금 한 번만 1x1 로 줄입니다.
-                    val wlp = v.layoutParams as? WindowManager.LayoutParams
-                    if (wlp != null) {
-                        wlp.width = 1
-                        wlp.height = 1
-                        wlp.x = 0
-                        wlp.y = 0
-                        try {
-                            windowManager.updateViewLayout(v, wlp)
-                        } catch (_: Exception) {
-                        }
-                    }
+                    shrinkWindowToPoint(v)
                 }
             }
         })
         hideAnimator = anim
         anim.start()
+    }
+
+    /** 숨김이 끝난 뒤 창을 1x1 px 로 한 번만 줄여 아래 앱 터치를 막지 않게 합니다. */
+    private fun shrinkWindowToPoint(v: View) {
+        val wlp = v.layoutParams as? WindowManager.LayoutParams ?: return
+        if (wlp.width == 1 && wlp.height == 1 && wlp.x == 0 && wlp.y == 0) return
+        wlp.width = 1
+        wlp.height = 1
+        wlp.x = 0
+        wlp.y = 0
+        try {
+            windowManager.updateViewLayout(v, wlp)
+        } catch (_: Exception) {
+        }
     }
 
     private fun categoryViews(): List<Pair<Cat, View>> {

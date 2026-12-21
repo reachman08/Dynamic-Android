@@ -58,6 +58,76 @@ class IslandNotificationListener : NotificationListenerService() {
             "com.android.systemui",
             "com.android.providers.downloads"
         )
+
+        /** 시스템 UI 패키지 (스크린샷·화면 녹화 문구 판별에만 사용) */
+        private val SYSTEM_UI_PACKAGES = setOf("android", "com.android.systemui")
+
+        /**
+         * 스크린샷·화면 녹화 도구 패키지 (v1.1.1)
+         * 이 앱들의 알림은 아일랜드에 절대 표시하지 않고, 계속 떠 있는(ongoing) 알림은
+         * 화면 녹화 진행 중으로 판단해 알약을 자동으로 숨깁니다.
+         */
+        val CAPTURE_PACKAGES = setOf(
+            "com.samsung.android.app.smartcapture",
+            "com.samsung.android.app.scrollcapture",
+            "com.samsung.android.app.screenrecorder",
+            "com.samsung.android.app.capture",
+            "com.samsung.android.screenrecorder",
+            "com.sec.android.app.screencapture",
+            "com.sec.android.app.smartcapture",
+            "com.miui.screenrecorder",
+            "com.oneplus.screenrecord",
+            "com.coloros.screenrecorder",
+            "com.oplus.screenrecorder",
+            "com.huawei.screenrecorder",
+            "com.asus.screenrecorder",
+            "com.sonymobile.screenrecording",
+            "com.lge.screenrecord",
+            "com.google.android.apps.screenshots"
+        )
+
+        /** 패키지 이름(소문자, 구분자 제거)에 들어 있으면 캡처·녹화 도구로 보는 조각들 */
+        private val CAPTURE_PKG_KEYWORDS = listOf(
+            "smartcapture", "scrollcapture", "screenrecord", "screencapture", "screenshot"
+        )
+
+        /** 채널 ID·태그 등에 있으면 스크린샷/녹화 알림으로 보는 단어들 (소문자, 구분자 제거 후) */
+        private val CAPTURE_TEXT_KEYWORDS = listOf(
+            "screenshot", "screencapture", "screenrecord", "smartcapture", "scrollcapture",
+            "스크린샷", "화면캡처", "화면캡쳐", "화면녹화", "화면기록",
+            "スクリーンショット", "画面収録", "画面録画", "画面キャプチャ"
+        )
+
+        /** 화면 녹화 '관련' 알림을 뜻하는 단어들 (진행 중 판단에 사용) */
+        private val RECORDING_WORDS = listOf(
+            "screenrecord", "화면녹화", "녹화중", "화면기록",
+            "画面収録", "画面録画", "収録中", "録画中"
+        )
+
+        /** 알림 문구가 '녹화 중'임을 분명히 말할 때의 표현들 */
+        private val RECORDING_IN_PROGRESS_WORDS = listOf(
+            "inprogress", "nowrecording", "isrecording", "recordingnow",
+            "recordingstarted", "startedrecording",
+            "녹화중", "録画中", "収録中"
+        )
+
+        /**
+         * 화면 녹화가 진행 중인지 (v1.1.1).
+         * DynamicIslandService 가 새로 시작될 때도 이 값을 그대로 이어받아 바로 숨김 상태로 시작합니다.
+         */
+        @Volatile
+        var isScreenRecordingActive: Boolean = false
+
+        /** 소문자로 바꾸고 구분자(_ - . : 공백)를 모두 지워 비교하기 쉽게 만듭니다. */
+        private fun normalizeMeta(s: String?): String {
+            if (s.isNullOrEmpty()) return ""
+            val sb = StringBuilder(s.length)
+            for (ch in s) {
+                if (ch == '_' || ch == '-' || ch == ' ' || ch == '.' || ch == ':' || ch == '\n') continue
+                sb.append(ch.lowercaseChar())
+            }
+            return sb.toString()
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -70,6 +140,9 @@ class IslandNotificationListener : NotificationListenerService() {
 
     private var artCacheKey: String? = null
     private var artCache: Bitmap? = null
+
+    /** 현재 떠 있는 '화면 녹화 중' 알림들의 키(pkg|id|tag) 모음 (v1.1.1) */
+    private val recordingKeys = HashSet<String>()
 
     private val activeSessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { list -> updateControllers(list) }
@@ -90,6 +163,8 @@ class IslandNotificationListener : NotificationListenerService() {
         } catch (e: SecurityException) {
             Log.w(TAG, "Media session access not granted yet", e)
         }
+        // (v1.1.1) 이미 화면 녹화가 진행 중이었다면 바로 숨김 상태로 이어 갑니다.
+        rebuildRecordingState()
     }
 
     override fun onListenerDisconnected() {
@@ -99,6 +174,7 @@ class IslandNotificationListener : NotificationListenerService() {
         } catch (_: Exception) {
         }
         releaseControllers()
+        clearRecordingState()
         if (instance === this) instance = null
         super.onListenerDisconnected()
     }
@@ -110,6 +186,7 @@ class IslandNotificationListener : NotificationListenerService() {
         } catch (_: Exception) {
         }
         releaseControllers()
+        clearRecordingState()
         if (instance === this) instance = null
         super.onDestroy()
     }
@@ -300,8 +377,15 @@ class IslandNotificationListener : NotificationListenerService() {
             val n = sb.notification ?: return
             val pkg = sb.packageName ?: return
 
+            // 0) (v1.1.1) 화면 녹화 추적은 다른 필터보다 먼저 합니다.
+            trackRecordingNotification(sb, n)
+
             // 1) 자기 자신의 포그라운드 서비스 알림은 무시
             if (pkg == packageName) return
+
+            // 1-a) (v1.1.1) 스크린샷·화면 녹화 알림은 아일랜드에 절대 표시하지 않습니다.
+            //      채팅·메일 앱은 패키지/채널/태그만 보고 판단하므로 본문에 'screenshot' 이 있어도 그대로 표시됩니다.
+            if (isCaptureNotification(sb, n)) return
 
             // 1-b) '알림 받을 앱 관리'에서 끈 앱(또는 '모든 일반 앱 알림 받기'가 꺼진 경우)은 무시
             //      기본값은 모두 ON(제외 목록 비어 있음)이라 기존 동작 그대로입니다.
@@ -364,6 +448,159 @@ class IslandNotificationListener : NotificationListenerService() {
         // 재생 중인 미디어 앱이 띄운 미디어 토큰 없는 알림(일부 구형 플레이어)도 걸러 냅니다.
         if (pkg in activeMediaPackages() && n.category == null && extras.containsKey("android.actions")) return true
         return false
+    }
+
+    // ------------------------------------------------- screenshot / recording (v1.1.1)
+
+    /** 알림을 구분하는 키. 같은 알림이 갱신되면 키도 같습니다. */
+    private fun notificationKey(sbn: StatusBarNotification): String =
+        "${sbn.packageName}|${sbn.id}|${sbn.tag ?: ""}"
+
+    private fun packageLooksLikeCapture(pkg: String): Boolean {
+        if (pkg in CAPTURE_PACKAGES) return true
+        val p = normalizeMeta(pkg)
+        return CAPTURE_PKG_KEYWORDS.any { p.contains(it) }
+    }
+
+    /**
+     * 스크린샷·화면 녹화 알림인지 판단합니다.
+     * - 패키지가 알려진 캡처·녹화 도구이거나 패키지 이름에 캡처/녹화 단어가 들어 있을 때
+     * - 채널 ID 나 태그에 스크린샷/녹화 단어가 있을 때
+     * - 시스템 UI(com.android.systemui 등)가 띄운 알림은 제목·본문 문구까지 보고 판단
+     * 일반 채팅·메일·SNS 앱의 '메시지 본문'은 절대 보지 않습니다.
+     */
+    private fun isCaptureNotification(sbn: StatusBarNotification, n: Notification): Boolean {
+        val pkg = sbn.packageName ?: return false
+        if (packageLooksLikeCapture(pkg)) return true
+
+        val meta = normalizeMeta("${sbn.tag ?: ""} ${n.channelId ?: ""}")
+        if (CAPTURE_TEXT_KEYWORDS.any { meta.contains(it) }) return true
+
+        if (pkg in SYSTEM_UI_PACKAGES) {
+            val extras = n.extras
+            val full = normalizeMeta(buildString {
+                append(meta).append(' ')
+                append(extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "")
+                append(' ')
+                append(extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "")
+                append(' ')
+                append(extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: "")
+            })
+            if (CAPTURE_TEXT_KEYWORDS.any { full.contains(it) }) return true
+        }
+        return false
+    }
+
+    private fun isOngoingNotification(sbn: StatusBarNotification, n: Notification): Boolean {
+        if (sbn.isOngoing) return true
+        val flags = n.flags
+        if (flags and Notification.FLAG_ONGOING_EVENT != 0) return true
+        if (flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return true
+        return false
+    }
+
+    /**
+     * 지금 떠 있는 알림이 '화면 녹화 진행 중'을 뜻하는지 판단합니다.
+     * 예) com.samsung.android.app.screenrecorder / smartcapture 의 ongoing 알림,
+     *     com.android.systemui 의 screen_record 채널·태그·문구, 녹화 전용 패키지의 ongoing 알림.
+     */
+    private fun isRecordingNotification(sbn: StatusBarNotification): Boolean {
+        val n = sbn.notification ?: return false
+        val pkg = sbn.packageName ?: return false
+        if (pkg == packageName) return false
+
+        val ongoing = isOngoingNotification(sbn, n)
+        val pkgNorm = normalizeMeta(pkg)
+        val pkgIsRecorder = pkgNorm.contains("screenrecord")
+        val pkgIsCapture = packageLooksLikeCapture(pkg)
+        val extras = n.extras
+        val meta = normalizeMeta(buildString {
+            append(sbn.tag ?: "").append(' ')
+            append(n.channelId ?: "").append(' ')
+            append(extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "").append(' ')
+            append(extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: "").append(' ')
+            append(extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString() ?: "")
+        })
+        val channelTag = normalizeMeta("${sbn.tag ?: ""} ${n.channelId ?: ""}")
+        val saysRecording = RECORDING_WORDS.any { meta.contains(it) }
+        val saysInProgress = RECORDING_IN_PROGRESS_WORDS.any { meta.contains(it) }
+
+        // 1) 화면 녹화 전용 앱의 계속 떠 있는 알림 (또는 '녹화 중' 문구)
+        if (pkgIsRecorder && (ongoing || saysInProgress)) return true
+        // 2) 스마트 캡처 같은 캡처 도구의 ongoing 알림 (일반 스크린샷 알림은 보통 ongoing 이 아닙니다)
+        if (pkgIsCapture && ongoing) return true
+        // 3) 시스템 UI 의 녹화 채널·태그·문구
+        if (pkg in SYSTEM_UI_PACKAGES && saysRecording && (ongoing || saysInProgress)) return true
+        // 4) 녹화 관련 문구가 있는 진행 중 알림
+        if (ongoing && saysRecording) return true
+        // 5) 어느 앱이든 ongoing 알림의 채널 ID·태그가 명확히 녹화 채널이면
+        if (ongoing && RECORDING_WORDS.any { channelTag.contains(it) }) return true
+        // 6) 녹화 도구·시스템 앱의 '녹화 중' 문구
+        if (saysInProgress && (pkgIsRecorder || pkgIsCapture || pkg in SYSTEM_UI_PACKAGES)) return true
+        return false
+    }
+
+    /** 새로 뜨거나 갱신된 알림을 보고 화면 녹화 상태를 갱신합니다. */
+    private fun trackRecordingNotification(sbn: StatusBarNotification, n: Notification) {
+        val key = notificationKey(sbn)
+        val recording = isRecordingNotification(sbn)
+        val changed = synchronized(recordingKeys) {
+            if (recording) recordingKeys.add(key) else recordingKeys.remove(key)
+        }
+        if (changed) refreshRecordingState()
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        val sb = sbn ?: return
+        try {
+            val key = notificationKey(sb)
+            val removed = synchronized(recordingKeys) { recordingKeys.remove(key) }
+            if (removed) refreshRecordingState()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to handle removed notification", e)
+        }
+    }
+
+    /** 리스너가 다시 연결되면 지금 떠 있는 알림들을 훑어 녹화 상태를 다시 계산합니다. */
+    private fun rebuildRecordingState() {
+        val current = try {
+            activeNotifications
+        } catch (_: Exception) {
+            null
+        }
+        synchronized(recordingKeys) {
+            recordingKeys.clear()
+            if (current != null) {
+                for (sbn in current) {
+                    try {
+                        if (sbn != null && sbn.notification != null && isRecordingNotification(sbn)) {
+                            recordingKeys.add(notificationKey(sbn))
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+        refreshRecordingState()
+    }
+
+    private fun clearRecordingState() {
+        val changed = synchronized(recordingKeys) {
+            if (recordingKeys.isEmpty()) false else {
+                recordingKeys.clear()
+                true
+            }
+        }
+        if (changed || isScreenRecordingActive) refreshRecordingState()
+    }
+
+    private fun refreshRecordingState() {
+        val active = synchronized(recordingKeys) { recordingKeys.isNotEmpty() }
+        isScreenRecordingActive = active
+        try {
+            DynamicIslandService.instance?.setScreenRecordingActive(active)
+        } catch (_: Exception) {
+        }
     }
 
     private fun activeMediaPackages(): Set<String> =
