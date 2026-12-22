@@ -48,7 +48,7 @@ import kotlin.math.min
  * 화면 상단 카메라 펀치홀 주변에 다이나믹 아일랜드 알약을 띄우는 포그라운드 서비스입니다.
  *
  * - 컴팩트 알약(미니 앨범 아트 + 파형 / 충전 아이콘 + %)과 펼친 카드(미디어 컨트롤 / 알림)를
- *   ValueAnimator + OvershootInterpolator 로 부드럽게 오가며 전환합니다.
+ *   IslandMorphLayout 위에서 requestLayout 없이 부드럽게 모프·교차 페이드합니다(v1.2.0).
  * - TYPE_APPLICATION_OVERLAY + LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES + FLAG_LAYOUT_IN_SCREEN 으로
  *   상태바·카메라 구멍 위까지 올라갑니다.
  * - 터치는 알약/카드가 실제로 그려진 영역에서만 받고, 나머지 화면 터치는 아래 앱으로 통과시킵니다.
@@ -79,18 +79,17 @@ class DynamicIslandService : Service() {
         private const val EXPANDED_MAX_WIDTH_DP = 400f
         private const val EXPANDED_SIDE_MARGIN_DP = 12f
 
-        // v1.1.0 애니메이션 다듬기: 펼침은 살짝 스프링(오버슈트), 접힘은 부드러운 감속 곡선
+        // v1.2.0 애니메이션: 펼침은 살짝 스프링, 접힘은 부드러운 감속 곡선
         private const val EXPAND_DURATION_MS = 380L
         private const val COLLAPSE_DURATION_MS = 320L
-        private const val EXPAND_OVERSHOOT_TENSION = 0.95f
+        private const val EXPAND_OVERSHOOT_TENSION = 0.85f
         // 전환 중에만 창을 최대 크기보다 약간 큰 "박스"로 키워 두고, 끝나면 정확한 크기로 줄입니다.
-        private const val BOX_MARGIN_FACTOR = 1.06f
-        private const val BOX_MARGIN_DP = 8f
+        private const val BOX_MARGIN_FACTOR = 1.08f
+        private const val BOX_MARGIN_DP = 10f
         // 카메라 구멍 속으로 빨려 들어가는 숨김 / 구멍에서 나타나는 등장 애니메이션
-        private const val HIDE_DURATION_MS = 300L
-        private const val EMERGE_DURATION_MS = 320L
-        private const val DOT_SIZE_DP = 28f
-        private const val DOT_LIFT_DP = 3f
+        private const val HIDE_DURATION_MS = 280L
+        private const val EMERGE_DURATION_MS = 340L
+        private const val DOT_SIZE_DP = 24f
 
         @Volatile
         var isRunning: Boolean = false
@@ -110,8 +109,7 @@ class DynamicIslandService : Service() {
 
     // 오버레이 뷰
     private var rootView: FrameLayout? = null
-    private var hostView: FrameLayout? = null
-    private var hostBg: GradientDrawable? = null
+    private var morphView: IslandMorphLayout? = null
     private var compactContent: LinearLayout? = null
     private var compactArt: ImageView? = null
     private var compactWave: WaveformView? = null
@@ -140,6 +138,10 @@ class DynamicIslandService : Service() {
     private var visible: Boolean = false
     private var currentW: Float = 0f
     private var currentH: Float = 0f
+    private var currentRadius: Float = 0f
+    private var currentTop: Float = 0f
+    private var currentCenterX: Float = 0f
+    private var currentStroke: Int? = null
 
     private var mediaInfo: MediaInfo? = null
     private var notification: NotifInfo? = null
@@ -274,7 +276,7 @@ class DynamicIslandService : Service() {
             }
         }
         rootView = null
-        hostView = null
+        morphView = null
         super.onDestroy()
     }
 
@@ -288,7 +290,7 @@ class DynamicIslandService : Service() {
         val v = LayoutInflater.from(this).inflate(R.layout.island_overlay, null) as? FrameLayout ?: return
 
         rootView = v
-        hostView = v.findViewById(R.id.islandHost)
+        morphView = v.findViewById<IslandMorphLayout>(R.id.islandHost)
         compactContent = v.findViewById(R.id.compactContent)
         compactArt = v.findViewById(R.id.compactArt)
         compactWave = v.findViewById(R.id.compactWave)
@@ -310,18 +312,8 @@ class DynamicIslandService : Service() {
         notifBody = v.findViewById(R.id.notifBody)
         notifTime = v.findViewById(R.id.notifTime)
 
-        val bg = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xFF11141E.toInt(), 0xFF000000.toInt())
-        ).apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dpF(prefs.pillHeightDp.toFloat()) / 2f
-            setStroke(dp(1), 0x26FFFFFF)
-        }
-        hostBg = bg
-        hostView?.background = bg
-
-        // 둥근 클리핑: 앨범 아트는 원형, 알림 아이콘은 둥근 사각형, 알약은 라운드 사각형
+        // 둥근 클리핑: 앨범 아트는 원형, 알림 아이콘은 둥근 사각형
+        // (알약/카드 본체의 검은 채우기·테두리·클리핑은 IslandMorphLayout.dispatchDraw 가 직접 그립니다.)
         val ovalOutline = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setOval(0, 0, view.width, view.height)
@@ -339,15 +331,7 @@ class DynamicIslandService : Service() {
         }
         notifIcon?.clipToOutline = true
 
-        hostView?.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) {
-                val r = hostBg?.cornerRadius ?: (view.height / 2f)
-                outline.setRoundRect(0, 0, view.width, view.height, r)
-            }
-        }
-        hostView?.clipToOutline = true
-
-        hostView?.setOnClickListener { onHostTapped() }
+        morphView?.setOnClickListener { onHostTapped() }
         btnPrev?.setOnClickListener { transport { it.skipToPrevious() } }
         btnPlay?.setOnClickListener { onPlayPauseTapped() }
         btnNext?.setOnClickListener { transport { it.skipToNext() } }
@@ -379,7 +363,7 @@ class DynamicIslandService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to add overlay window", e)
             rootView = null
-            hostView = null
+            morphView = null
         }
     }
 
@@ -507,6 +491,7 @@ class DynamicIslandService : Service() {
         }
 
         configureContent(mode)
+        syncContentSizes()
 
         val targetW = if (toExpanded) expandedWidthPx() else dpF(prefs.pillWidthDp.toFloat())
         val targetH = when (mode) {
@@ -514,42 +499,13 @@ class DynamicIslandService : Service() {
             Mode.MEDIA_EXPANDED, Mode.DEMO_EXPANDED -> dpF(MEDIA_CARD_HEIGHT_DP)
             else -> dpF(prefs.pillHeightDp.toFloat())
         }
+        val targetRadius = if (toExpanded) dpF(EXPANDED_RADIUS_DP) else targetH / 2f
 
         if (!visible) {
             // 화면에 새로 나타날 때: 카메라 구멍 속 점에서 밀려 나오듯 시작합니다.
-            hideAnimator?.cancel()
-            hideAnimator = null
-            emergeAnimator?.cancel()
-            emergeAnimator = null
-            resetHostTransform()
-            root.animate().cancel()
-            root.animate().setListener(null)
-            visible = true
-            root.visibility = View.VISIBLE
-            root.alpha = 1f
-
-            val pillW = dpF(prefs.pillWidthDp.toFloat())
-            val pillH = dpF(prefs.pillHeightDp.toFloat())
-            // 숨어 있던 동안 남아 있던 컴팩트 내용이 펼침 전환에 비치지 않게 정리
-            if (targetCat != Cat.COMPACT) configureIdle()
-            showCategoryNow(Cat.COMPACT)
-            if (targetCat == Cat.COMPACT) {
-                applyHostGeometry(targetW, targetH, targetH / 2f, strokeAccent)
-                setWindowRest(targetW, targetH)
-                currentExpanded = false
-                startEmergeAnimation()
-            } else {
-                applyHostGeometry(pillW, pillH, pillH / 2f, strokeAccent)
-                prepareTransition(Cat.COMPACT, targetCat)
-                currentCat = targetCat
-                currentExpanded = true
-                animateGeometry(
-                    fromW = pillW, fromH = pillH, toW = targetW, toH = targetH,
-                    fromExpanded = false, toExpanded = true,
-                    fromCat = Cat.COMPACT, toCat = targetCat, stroke = strokeAccent,
-                    emergeFromDot = true
-                )
-            }
+            currentCat = targetCat
+            currentExpanded = toExpanded
+            startEmergeFromHidden(targetCat, targetW, targetH, targetRadius, strokeAccent)
             updateTicker()
             return
         }
@@ -558,79 +514,259 @@ class DynamicIslandService : Service() {
             // 같은 종류끼리(컴팩트↔컴팩트, 카드↔카드)는 즉시 갱신
             sizeAnimator?.cancel()
             sizeAnimator = null
+            emergeAnimator?.cancel()
+            emergeAnimator = null
+            hideAnimator?.cancel()
+            hideAnimator = null
             showCategoryNow(targetCat)
-            val radius = if (toExpanded) dpF(EXPANDED_RADIUS_DP) else targetH / 2f
-            applyHostGeometry(targetW, targetH, radius, strokeAccent)
+            resetContentTransforms()
             setWindowRest(targetW, targetH)
+            updateMorph(targetW, targetH, targetRadius, 0f, Float.NaN, strokeAccent, alpha = 1f)
             currentExpanded = toExpanded
             updateTicker()
             return
         }
 
-        // 컴팩트 ↔ 펼침, 또는 미디어 카드 ↔ 알림 카드: 스프링 오버슈트 애니메이션
+        // 컴팩트 ↔ 펼침, 또는 미디어 카드 ↔ 알림 카드: 모프 + 교차 페이드
         val fromCat = currentCat
-        val fromW = currentW
-        val fromH = currentH
-        val fromExpanded = currentExpanded
         sizeAnimator?.cancel()
         sizeAnimator = null
-        prepareTransition(fromCat, targetCat)
+        emergeAnimator?.cancel()
+        emergeAnimator = null
+        hideAnimator?.cancel()
+        hideAnimator = null
         currentCat = targetCat
         currentExpanded = toExpanded
-        animateGeometry(
-            fromW = fromW, fromH = fromH, toW = targetW, toH = targetH,
-            fromExpanded = fromExpanded, toExpanded = toExpanded,
-            fromCat = fromCat, toCat = targetCat, stroke = strokeAccent
-        )
+        animateMorphTo(fromCat, targetCat, targetW, targetH, targetRadius, strokeAccent)
         updateTicker()
     }
 
-    private fun animateGeometry(
-        fromW: Float, fromH: Float, toW: Float, toH: Float,
-        fromExpanded: Boolean, toExpanded: Boolean,
-        fromCat: Cat, toCat: Cat, stroke: Int?,
-        emergeFromDot: Boolean = false
+    /**
+     * v1.2.0: 자식 내용 뷰들을 각자의 "최종 목표 크기" 로 한 번만 고정합니다.
+     * 애니메이션 중에는 크기를 바꾸지 않으므로 measure/layout 이 반복되지 않습니다.
+     */
+    private fun syncContentSizes() {
+        val pillW = max(1, dp(prefs.pillWidthDp))
+        val pillH = max(1, dp(prefs.pillHeightDp))
+        val expW = max(1, expandedWidthPx().toInt())
+        val mediaH = max(1, dpF(MEDIA_CARD_HEIGHT_DP).toInt())
+        val notifH = max(1, dpF(NOTIF_CARD_HEIGHT_DP).toInt())
+        applyContentSize(compactContent, pillW, pillH)
+        applyContentSize(mediaExpanded, expW, mediaH)
+        applyContentSize(notifExpanded, expW, notifH)
+    }
+
+    private fun applyContentSize(view: View?, w: Int, h: Int) {
+        if (view == null) return
+        val lp = view.layoutParams as? FrameLayout.LayoutParams ?: return
+        val gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        if (lp.width == w && lp.height == h && lp.gravity == gravity) return
+        lp.width = w
+        lp.height = h
+        lp.gravity = gravity
+        view.layoutParams = lp
+    }
+
+    /** IslandMorphLayout 의 모프 상태만 갱신합니다. (invalidate 만 호출, requestLayout 없음) */
+    private fun updateMorph(
+        w: Float,
+        h: Float,
+        radius: Float,
+        top: Float,
+        cx: Float,
+        stroke: Int?,
+        alpha: Float = 1f
     ) {
-        val radiusFrom = if (fromExpanded) dpF(EXPANDED_RADIUS_DP) else fromH / 2f
-        val radiusTo = if (toExpanded) dpF(EXPANDED_RADIUS_DP) else toH / 2f
+        val mv = morphView ?: return
+        currentStroke = stroke
+        val strokeColor = stroke ?: IslandMorphLayout.DEFAULT_STROKE_COLOR
+        val strokePx = if (stroke != null) dpF(2f) else dpF(1f)
+        mv.setMorph(
+            w = w,
+            h = h,
+            radius = radius,
+            top = top,
+            cx = cx,
+            stroke = strokeColor,
+            strokePx = strokePx,
+            fill = Color.BLACK,
+            alpha = alpha
+        )
+        currentW = w
+        currentH = h
+        currentRadius = max(0f, radius)
+        currentTop = top
+        currentCenterX = if (cx.isNaN()) windowWidth() / 2f else cx
+    }
+
+    /**
+     * 카메라 펀치홀(렌즈)의 원을 오버레이 로컬 좌표로 계산합니다.
+     * Android 13+ 에서 DisplayCutout 정보를 읽을 수 있으면 그 사각형의 중심·크기를 쓰고,
+     * 없으면(에뮬레이터·회전 등) 알약 중앙 + 24dp 지름으로 안전하게 대체합니다.
+     */
+    private fun computeCameraCircle(): CameraCircle {
+        val root = rootView
+        val ww = windowWidth()
+        val wh = windowHeight()
+        val pillH = dpF(prefs.pillHeightDp.toFloat())
+        val pillW = dpF(prefs.pillWidthDp.toFloat())
+        val fallbackDot = dpF(DOT_SIZE_DP).coerceAtMost(minOf(pillH, pillW)).coerceAtLeast(dpF(8f))
+        val fallbackCx = (ww / 2f).coerceIn(fallbackDot / 2f, max(fallbackDot / 2f, ww - fallbackDot / 2f))
+        val fallbackCy = (pillH / 2f).coerceIn(fallbackDot / 2f, max(fallbackDot / 2f, wh - fallbackDot / 2f))
+
+        try {
+            val metrics = windowManager.currentWindowMetrics
+            val rects = metrics.windowInsets.displayCutout?.boundingRects
+            if (root != null && !rects.isNullOrEmpty()) {
+                val lp = root.layoutParams as? WindowManager.LayoutParams
+                val rootX = lp?.x ?: 0
+                val rootY = lp?.y ?: 0
+                val desiredScreenCx = screenWidthPx() / 2f + dpF(prefs.offsetXDp.toFloat())
+                val pick = rects
+                    .filter { it.width() > 0 && it.height() > 0 && it.top < dp(80) }
+                    .minByOrNull { kotlin.math.abs(it.centerX() - desiredScreenCx) }
+                if (pick != null) {
+                    val localX = pick.centerX().toFloat() - rootX
+                    val localY = pick.centerY().toFloat() - rootY
+                    if (localX >= -dpF(40f) && localX <= ww + dpF(40f) &&
+                        localY >= -dpF(40f) && localY <= wh + dpF(40f)
+                    ) {
+                        val rawD = max(pick.width(), pick.height()).toFloat()
+                        val d = rawD.coerceIn(dpF(16f), dpF(28f))
+                        return CameraCircle(localX, localY, d)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // DisplayCutout 을 읽을 수 없으면 기본값 사용
+        }
+        return CameraCircle(fallbackCx, fallbackCy, fallbackDot)
+    }
+
+    /** 숨어 있던 상태에서 카메라 구멍 크기의 점이 목표 알약/카드로 피어나는 애니메이션 */
+    private fun startEmergeFromHidden(
+        targetCat: Cat,
+        toW: Float,
+        toH: Float,
+        toRadius: Float,
+        stroke: Int?
+    ) {
+        val root = rootView ?: return
+        val mv = morphView ?: return
+        hideAnimator?.cancel()
+        hideAnimator = null
+        emergeAnimator?.cancel()
+        emergeAnimator = null
+        sizeAnimator?.cancel()
+        sizeAnimator = null
+
+        visible = true
+        root.visibility = View.VISIBLE
+        root.alpha = 1f
+        mv.alpha = 1f
+
+        showCategoryNow(targetCat)
+        val targetView = viewFor(targetCat) ?: return
+        targetView.alpha = 0f
+        targetView.scaleX = 0.88f
+        targetView.scaleY = 0.88f
+
+        // 창은 1x1 이었으므로 전환을 감당할 "박스"로 딱 한 번만 키웁니다.
+        setWindowBox(toW, toH, toW, toH)
+        val cam = computeCameraCircle()
+        val maxDot = max(1f, minOf(windowWidth(), windowHeight(), dpF(prefs.pillHeightDp.toFloat())))
+        val dot = cam.diameter.coerceIn(dpF(8f), maxDot)
+        val startTop = (cam.cy - dot / 2f).coerceIn(0f, max(0f, windowHeight() - dot))
+        val startCx = cam.cx.coerceIn(dot / 2f, max(dot / 2f, windowWidth() - dot / 2f))
+        val targetCx = windowWidth() / 2f
+
+        updateMorph(dot, dot, dot / 2f, startTop, startCx, stroke, alpha = 1f)
+
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = EMERGE_DURATION_MS
+        anim.interpolator = PathInterpolator(0.2f, 0.9f, 0.25f, 1.0f)
+        anim.addUpdateListener { va ->
+            val t = va.animatedValue as Float
+            val f = va.animatedFraction
+            val w = lerpF(dot, toW, t)
+            val h = lerpF(dot, toH, t)
+            val r = lerpF(dot / 2f, toRadius, t)
+            val top = lerpF(startTop, 0f, t)
+            val cx = lerpF(startCx, targetCx, t)
+            updateMorph(w, h, r, top, cx, stroke, alpha = 1f)
+
+            // 내용은 0.28~0.95 구간에서 살짝 커지며(0.88→1.0) 나타납니다.
+            val fade = ((f - 0.28f) / (0.95f - 0.28f)).coerceIn(0f, 1f)
+            val sc = lerpF(0.88f, 1f, fade)
+            targetView.alpha = fade
+            targetView.scaleX = sc
+            targetView.scaleY = sc
+        }
+        var cancelled = false
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (emergeAnimator === animation) emergeAnimator = null
+                if (cancelled) return
+                targetView.alpha = 1f
+                targetView.scaleX = 1f
+                targetView.scaleY = 1f
+                // 끝난 뒤 정확한 최종 크기로 한 번만 줄여 아래 앱 터치가 통과되게 합니다.
+                setWindowRest(toW, toH)
+                updateMorph(toW, toH, toRadius, 0f, Float.NaN, stroke, alpha = 1f)
+            }
+        })
+        emergeAnimator = anim
+        anim.start()
+    }
+
+    /**
+     * 컴팩트 ↔ 펼침, 또는 카드 ↔ 카드 전환.
+     * 창은 시작할 때 박스로 한 번만 키우고, 매 프레임은 IslandMorphLayout.setMorph() 로만
+     * 크기·라운드를 바꿉니다. (requestLayout / updateViewLayout 0회)
+     */
+    private fun animateMorphTo(
+        fromCat: Cat,
+        toCat: Cat,
+        toW: Float,
+        toH: Float,
+        toRadius: Float,
+        stroke: Int?
+    ) {
+        val fromW = max(1f, currentW)
+        val fromH = max(1f, currentH)
+        val fromRadius = if (currentRadius > 0f) {
+            currentRadius
+        } else if (fromCat == Cat.COMPACT) {
+            fromH / 2f
+        } else {
+            dpF(EXPANDED_RADIUS_DP)
+        }
+        val fromExpanded = fromCat != Cat.COMPACT
+        val toExpanded = toCat != Cat.COMPACT
         val fromView = viewFor(fromCat)
         val toView = viewFor(toCat)
-        val hv = hostView
 
-        // 1) 창(rootView)은 전환을 감당할 수 있는 "박스" 크기로 시작할 때 딱 한 번만 키웁니다.
-        //    예전에는 프레임마다 windowManager.updateViewLayout() 를 불러 지연이 심했습니다.
-        //    이제 애니메이션 중에는 창을 건드리지 않고 hostView 크기·라운드만 바꿉니다.
+        // 1) 전환을 감당할 박스로 딱 한 번만 창 크기를 바꿉니다.
         setWindowBox(fromW, fromH, toW, toH)
-        applyHostGeometry(fromW, fromH, radiusFrom, stroke)
+        val boxCx = windowWidth() / 2f
 
-        // 카메라 구멍에서 나타나는 경우: 작은 점(구멍 크기)에서 시작해 알약·카드로 펼쳐집니다.
-        val startSx: Float
-        val startSy: Float
-        if (hv != null) {
-            hv.alpha = 1f
-            if (emergeFromDot) {
-                applyCameraPivot(hv, fromW, fromH)
-                val (sx, sy) = dotScaleFor(fromW, fromH)
-                startSx = sx
-                startSy = sy
-                hv.scaleX = sx
-                hv.scaleY = sy
-                hv.translationY = -dpF(DOT_LIFT_DP)
-            } else {
-                startSx = 1f
-                startSy = 1f
-                hv.scaleX = 1f
-                hv.scaleY = 1f
-                hv.translationY = 0f
-            }
-        } else {
-            startSx = 1f
-            startSy = 1f
+        prepareTransition(fromCat, toCat)
+        fromView?.let {
+            it.alpha = 1f
+            it.scaleX = 1f
+            it.scaleY = 1f
+        }
+        toView?.let {
+            it.alpha = 0f
+            it.scaleX = 0.94f
+            it.scaleY = 0.94f
         }
 
-        // 2) 전환 중에는 두 내용을 하드웨어 레이어로 올려 부드럽게 교차 페이드합니다.
-        fromView?.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        toView?.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        updateMorph(fromW, fromH, fromRadius, 0f, boxCx, stroke, alpha = 1f)
 
         val expanding = toExpanded && !fromExpanded
         val anim = ValueAnimator.ofFloat(0f, 1f)
@@ -645,23 +781,22 @@ class DynamicIslandService : Service() {
             val f = va.animatedFraction
             val w = lerpF(fromW, toW, t)
             val h = lerpF(fromH, toH, t)
-            val r = lerpF(radiusFrom, radiusTo, t.coerceIn(0f, 1f))
-            applyHostGeometry(w, h, r, stroke)
-            if (emergeFromDot && hv != null) {
-                hv.scaleX = lerpF(startSx, 1f, t)
-                hv.scaleY = lerpF(startSy, 1f, t)
-                hv.translationY = lerpF(-dpF(DOT_LIFT_DP), 0f, t)
-            }
-            // 나가는 내용은 빠르게(0~45%), 들어오는 내용은 살짝 늦게(35~100%) 나타나
-            // 전환 중 글자·아이콘이 찌그러지거나 겹쳐 보이지 않습니다.
-            if (emergeFromDot) {
-                val fadeIn = (f / 0.18f).coerceIn(0f, 1f)
-                val fadeOut = (1f - (f / 0.45f)).coerceIn(0f, 1f)
-                fromView?.alpha = minOf(fadeIn, fadeOut)
-            } else {
-                fromView?.alpha = (1f - (f / 0.45f)).coerceIn(0f, 1f)
-            }
-            toView?.alpha = ((f - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val r = lerpF(fromRadius, toRadius, t.coerceIn(0f, 1f))
+            updateMorph(w, h, r, 0f, boxCx, stroke, alpha = 1f)
+
+            // 나가는 내용은 0~35%에서 사라지며 살짝 작아지고(1.0→0.94),
+            // 들어오는 내용은 35~100%에서 나타나며 살짝 커집니다(0.94→1.0).
+            val fromA = (1f - f / 0.35f).coerceIn(0f, 1f)
+            fromView?.alpha = fromA
+            val fromScale = lerpF(0.94f, 1f, fromA)
+            fromView?.scaleX = fromScale
+            fromView?.scaleY = fromScale
+
+            val toA = ((f - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            toView?.alpha = toA
+            val toScale = lerpF(0.94f, 1f, toA)
+            toView?.scaleX = toScale
+            toView?.scaleY = toScale
         }
         var cancelled = false
         anim.addListener(object : AnimatorListenerAdapter() {
@@ -670,107 +805,35 @@ class DynamicIslandService : Service() {
             }
 
             override fun onAnimationEnd(animation: Animator) {
-                val av = animation as? ValueAnimator
-                if (av != null && sizeAnimator === av) sizeAnimator = null
-                fromView?.setLayerType(View.LAYER_TYPE_NONE, null)
-                toView?.setLayerType(View.LAYER_TYPE_NONE, null)
-                if (hv != null) {
-                    hv.scaleX = 1f
-                    hv.scaleY = 1f
-                    hv.translationY = 0f
-                    hv.alpha = 1f
-                }
-                if (!cancelled) {
-                    finalizeTransition(toCat)
-                    applyHostGeometry(toW, toH, radiusTo, stroke)
-                    // 3) 애니메이션이 끝나면 창을 정확한 최종 크기로 한 번만 줄여,
-                    //    카드 바깥 터치가 아래 앱으로 그대로 통과되게 합니다.
-                    setWindowRest(toW, toH)
-                }
+                if (sizeAnimator === animation) sizeAnimator = null
+                if (cancelled) return
+                resetContentTransforms()
+                finalizeTransition(toCat)
+                // 3) 애니메이션이 끝나면 창을 정확한 최종 크기로 한 번만 줄입니다.
+                setWindowRest(toW, toH)
+                updateMorph(toW, toH, toRadius, 0f, Float.NaN, stroke, alpha = 1f)
             }
         })
         sizeAnimator = anim
         anim.start()
     }
 
-    /** 카메라 펀치홀(알약 높이의 절반, 위쪽 중앙)을 피벗으로 잡습니다. */
-    private fun applyCameraPivot(hv: View, w: Float, h: Float) {
-        hv.pivotX = w / 2f
-        val punchCenter = dpF(prefs.pillHeightDp.toFloat()) / 2f
-        hv.pivotY = minOf(h / 2f, punchCenter)
-    }
-
-    /** 카메라 구멍 크기(약 28dp)의 작은 점으로 보이게 하는 축소 배율. */
-    private fun dotScaleFor(w: Float, h: Float): Pair<Float, Float> {
-        val dot = dpF(DOT_SIZE_DP)
-        val sx = (dot / max(1f, w)).coerceIn(0.16f, 0.5f)
-        val sy = (dot / max(1f, h)).coerceIn(0.22f, 0.6f)
-        return sx to sy
-    }
-
-    private fun resetHostTransform() {
-        val hv = hostView ?: return
-        hv.scaleX = 1f
-        hv.scaleY = 1f
-        hv.translationY = 0f
-        hv.alpha = 1f
-        for ((_, v) in categoryViews()) v.alpha = 1f
+    private fun resetContentTransforms() {
+        for ((_, v) in categoryViews()) {
+            v.alpha = 1f
+            v.scaleX = 1f
+            v.scaleY = 1f
+        }
     }
 
     /**
-     * 카메라 구멍 속에서 점이 밀려 나오듯 등장하는 애니메이션 (에서→알약).
-     * hostView 의 scaleX/scaleY/translationY 만 움직이며 창은 건드리지 않습니다.
+     * 카메라 구멍 속으로 빨려 들어가는 숨김 애니메이션.
+     * 검은 알약이 실제 원형 렌즈(지름 dot)로 수축해 카메라 구멍 중심으로 이동하고,
+     * 마지막 20%에서만 사라져 실제 카메라 구멍에 삼켜진 것처럼 보입니다.
      */
-    private fun startEmergeAnimation() {
-        val hv = hostView ?: return
-        emergeAnimator?.cancel()
-        val w = max(1f, currentW)
-        val h = max(1f, currentH)
-        applyCameraPivot(hv, w, h)
-        val (startSx, startSy) = dotScaleFor(w, h)
-        val liftY = -dpF(DOT_LIFT_DP)
-        val innerViews = categoryViews().filter { it.second.visibility == View.VISIBLE }.map { it.second }
-        for (iv in innerViews) iv.alpha = 0f
-        hv.scaleX = startSx
-        hv.scaleY = startSy
-        hv.translationY = liftY
-        hv.alpha = 1f
-        hv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-
-        val anim = ValueAnimator.ofFloat(0f, 1f)
-        anim.duration = EMERGE_DURATION_MS
-        anim.interpolator = OvershootInterpolator(0.85f)
-        anim.addUpdateListener { va ->
-            val t = va.animatedValue as Float
-            val f = va.animatedFraction
-            hv.scaleX = lerpF(startSx, 1f, t)
-            hv.scaleY = lerpF(startSy, 1f, t)
-            hv.translationY = lerpF(liftY, 0f, t)
-            val contentAlpha = ((f - 0.15f) / 0.55f).coerceIn(0f, 1f)
-            for (iv in innerViews) iv.alpha = contentAlpha
-        }
-        var cancelled = false
-        anim.addListener(object : AnimatorListenerAdapter() {
-            override fun onAnimationCancel(animation: Animator) {
-                cancelled = true
-            }
-
-            override fun onAnimationEnd(animation: Animator) {
-                if (emergeAnimator === animation) emergeAnimator = null
-                hv.setLayerType(View.LAYER_TYPE_NONE, null)
-                hv.scaleX = 1f
-                hv.scaleY = 1f
-                hv.translationY = 0f
-                for (iv in innerViews) iv.alpha = 1f
-            }
-        })
-        emergeAnimator = anim
-        anim.start()
-    }
-
     private fun hideOverlay(immediate: Boolean = false) {
         val v = rootView ?: return
-        val hv = hostView ?: return
+        val mv = morphView ?: return
         if (!visible) {
             v.visibility = View.INVISIBLE
             v.alpha = 0f
@@ -790,8 +853,8 @@ class DynamicIslandService : Service() {
 
         if (immediate) {
             // v1.1.1: 화면 녹화가 막 시작된 경우에는 녹화 화면에 찍히지 않도록 애니메이션 없이 바로 숨깁니다.
-            hv.setLayerType(View.LAYER_TYPE_NONE, null)
-            resetHostTransform()
+            mv.alpha = 1f
+            resetContentTransforms()
             v.visibility = View.INVISIBLE
             v.alpha = 0f
             currentCat = Cat.NONE
@@ -800,32 +863,47 @@ class DynamicIslandService : Service() {
             return
         }
 
-        // 카메라 구멍 속으로 빨려 들어가는 숨김 애니메이션:
-        // 창은 전혀 건드리지 않고 hostView 를 카메라 쪽으로 작아지게만 만든 뒤,
-        // 끝나면 한 번만 1x1 px 로 줄여 아래 앱 터치를 막지 않게 합니다.
-        val w = max(1f, currentW)
-        val h = max(1f, currentH)
-        applyCameraPivot(hv, w, h)
-        val (endSx, endSy) = dotScaleFor(w, h)
-        val liftY = -dpF(DOT_LIFT_DP)
-        val innerViews = categoryViews().map { it.second }
-        hv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        val fromW = max(1f, currentW)
+        val fromH = max(1f, currentH)
+        val fromRadius = if (currentRadius > 0f) currentRadius else fromH / 2f
+        val fromTop = currentTop
+        val fromCx = if (currentCenterX > 0f) currentCenterX else windowWidth() / 2f
+        val hideStroke = currentStroke
+
+        val cam = computeCameraCircle()
+        val maxDot = max(1f, minOf(fromW, fromH, windowWidth(), windowHeight()))
+        val dot = cam.diameter.coerceIn(dpF(8f), maxDot)
+        val targetTop = (cam.cy - dot / 2f).coerceIn(0f, max(0f, windowHeight() - dot))
+        val targetCx = cam.cx.coerceIn(dot / 2f, max(dot / 2f, windowWidth() - dot / 2f))
+
+        // 화면에 보이는 내용(전환 중이면 두 개일 수 있음)의 현재 alpha/scale 을 보관
+        val contents = categoryViews().filter { it.second.visibility == View.VISIBLE }.map { it.second }
+        val startAlpha = FloatArray(contents.size) { contents[it].alpha }
+        val startScale = FloatArray(contents.size) { contents[it].scaleX }
 
         val anim = ValueAnimator.ofFloat(0f, 1f)
         anim.duration = HIDE_DURATION_MS
-        anim.interpolator = PathInterpolator(0.45f, 0.0f, 0.85f, 0.35f)
+        anim.interpolator = PathInterpolator(0.45f, 0.0f, 0.85f, 0.25f)
         anim.addUpdateListener { va ->
             val t = va.animatedValue as Float
             val f = va.animatedFraction
-            // 1) 안쪽 글자·아이콘은 앞부분(0~38%)에서 먼저 사라지고
-            val contentAlpha = (1f - (f / 0.38f)).coerceIn(0f, 1f)
-            for (iv in innerViews) iv.alpha = contentAlpha
-            // 2) 검은 알약은 카메라 구멍 쪽으로 작아지며 위로 살짝 빨려 들어가고
-            hv.scaleX = lerpF(1f, endSx, t)
-            hv.scaleY = lerpF(1f, endSy, t)
-            hv.translationY = lerpF(0f, liftY, t)
-            // 3) 마지막 40%에서 살짝 사라지며 카메라 안으로 들어갑니다.
-            hv.alpha = (1f - ((f - 0.6f) / 0.4f)).coerceIn(0f, 1f)
+            val w = lerpF(fromW, dot, t)
+            val h = lerpF(fromH, dot, t)
+            val r = lerpF(fromRadius, dot / 2f, t)
+            val top = lerpF(fromTop, targetTop, t)
+            val cx = lerpF(fromCx, targetCx, t)
+            val pillAlpha = if (f < 0.80f) 1f else (1f - ((f - 0.80f) / 0.20f)).coerceIn(0f, 1f)
+            updateMorph(w, h, r, top, cx, hideStroke, alpha = pillAlpha)
+
+            // 내용은 0~30% 구간에서 안쪽으로 살짝 오므라들며 먼저 사라집니다.
+            val k = (1f - (f / 0.30f)).coerceIn(0f, 1f)
+            for (i in contents.indices) {
+                val cv = contents[i]
+                cv.alpha = startAlpha[i] * k
+                val sc = startScale[i] * (0.72f + 0.28f * k)
+                cv.scaleX = sc
+                cv.scaleY = sc
+            }
         }
         var cancelled = false
         anim.addListener(object : AnimatorListenerAdapter() {
@@ -835,14 +913,14 @@ class DynamicIslandService : Service() {
 
             override fun onAnimationEnd(animation: Animator) {
                 if (hideAnimator === animation) hideAnimator = null
-                hv.setLayerType(View.LAYER_TYPE_NONE, null)
                 if (cancelled) return
                 if (!visible) {
+                    mv.alpha = 1f
+                    resetContentTransforms()
                     v.visibility = View.INVISIBLE
                     v.alpha = 0f
                     currentCat = Cat.NONE
                     currentExpanded = false
-                    resetHostTransform()
                     // 숨는 동안 창은 그대로 두었다가, 다 끝난 지금 한 번만 1x1 로 줄입니다.
                     shrinkWindowToPoint(v)
                 }
@@ -886,6 +964,8 @@ class DynamicIslandService : Service() {
             if (c == cat) {
                 view.visibility = View.VISIBLE
                 view.alpha = 1f
+                view.scaleX = 1f
+                view.scaleY = 1f
             } else {
                 view.visibility = View.GONE
                 view.alpha = 0f
@@ -900,6 +980,8 @@ class DynamicIslandService : Service() {
                 cat == from -> {
                     view.visibility = View.VISIBLE
                     view.alpha = 1f
+                    view.scaleX = 1f
+                    view.scaleY = 1f
                 }
                 cat == to -> {
                     view.visibility = View.VISIBLE
@@ -917,39 +999,19 @@ class DynamicIslandService : Service() {
         showCategoryNow(toCat)
     }
 
-    /**
-     * hostView(알약/카드 본체)의 크기·모서리 라운드·테두리만 갱신합니다.
-     * WindowManager.LayoutParams 나 updateViewLayout() 는 건드리지 않아
-     * 시스템 창 재배치(IPC) 없이 우리 창 안에서만 레이아웃·그리기가 일어납니다.
-     */
-    private fun applyHostGeometry(w: Float, h: Float, radius: Float, stroke: Int?) {
-        val hv = hostView ?: return
-        val newW = max(1, w.toInt())
-        val newH = max(1, h.toInt())
-        val hlp = hv.layoutParams as? FrameLayout.LayoutParams
-        if (hlp != null) {
-            var changed = false
-            if (hlp.width != newW || hlp.height != newH) {
-                hlp.width = newW
-                hlp.height = newH
-                changed = true
-            }
-            val gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            if (hlp.gravity != gravity) {
-                hlp.gravity = gravity
-                changed = true
-            }
-            if (changed) hv.requestLayout()
-        }
-        hostBg?.cornerRadius = radius
-        if (stroke != null) {
-            hostBg?.setStroke(dp(2), stroke)
-        } else {
-            hostBg?.setStroke(dp(1), 0x26FFFFFF)
-        }
-        hv.invalidateOutline()
-        currentW = w
-        currentH = h
+    /** 현재 창 LP 너비(px). 레이아웃 패스 전에도 박스 크기를 알 수 있습니다. */
+    private fun windowWidth(): Float {
+        val root = rootView
+        val lp = root?.layoutParams as? WindowManager.LayoutParams
+        val w = lp?.width ?: root?.width ?: 1
+        return max(1, w).toFloat()
+    }
+
+    private fun windowHeight(): Float {
+        val root = rootView
+        val lp = root?.layoutParams as? WindowManager.LayoutParams
+        val h = lp?.height ?: root?.height ?: 1
+        return max(1, h).toFloat()
     }
 
     /** 창(rootView) 크기·위치를 한 번만 갱신합니다. (애니메이션 프레임에서는 호출하지 않습니다) */
@@ -1002,6 +1064,8 @@ class DynamicIslandService : Service() {
     }
 
     private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    private data class CameraCircle(val cx: Float, val cy: Float, val diameter: Float)
 
     // --------------------------------------------------------------- contents
 

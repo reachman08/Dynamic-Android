@@ -1,7 +1,7 @@
 # Dynamic Android · 아이폰 다이나믹 아일랜드 스타일 안드로이드 앱
 
 안드로이드 폰 상단 **카메라 펀치홀 주변에 검은색 알약**을 띄워, 음악·알림·충전 상태를 아이폰 다이나믹 아일랜드처럼 보여 주는 앱입니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.1.1** / versionCode 3)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.2.0** / versionCode 4)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
@@ -14,8 +14,8 @@
 ### 1) 상단 카메라 펀치홀 알약 오버레이 (`DynamicIslandService.kt`)
 - `TYPE_APPLICATION_OVERLAY` + `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` + `FLAG_LAYOUT_IN_SCREEN` / `FLAG_NOT_FOCUSABLE`
   으로 상태바·카메라 구멍 위까지 알약이 올라갑니다.
-- `ValueAnimator` + `OvershootInterpolator` 스프링/오버슈트 애니메이션으로
-  **작은 알약(Compact Pill) ↔ 넓은 카드(Expanded Card)** 를 부드럽게 오갑니다.
+- `IslandMorphLayout` + `ValueAnimator` 모프 애니메이션으로
+  **작은 알약(Compact Pill) ↔ 넓은 카드(Expanded Card)** 를 60/120Hz 에서도 끊김 없이 오갑니다.
 - 터치는 알약/카드가 그려진 영역에서만 받고, 나머지 화면 터치는 아래 앱으로 그대로 통과합니다.
 - 알약 위치·크기는 `IslandPrefs.kt` 에 저장되며, 슬라이더를 움직이면 화면에 즉시 반영됩니다.
   - 좌우 위치(X) `-80 ~ +80 dp`, 위아래 위치(Y) `0 ~ 80 dp`
@@ -74,14 +74,24 @@
 - ⑤ **스크린샷 · 화면 녹화**: 스크린샷·녹화 알림 차단과 녹화 중 자동 숨김은 항상 동작하고, 선택 스위치 **"스크린샷·녹화에서 아일랜드 가리기"**(기본 OFF, v1.1.1)로 오버레이 창에 `FLAG_SECURE` 를 붙일 수 있습니다.
   폰/ROM 에 따라 캡처에 검은 네모가 찍히거나 캡처가 막힐 수 있어, 그럴 때는 스위치를 끄면 됩니다.
 
-### 6) 부드러운 애니메이션 (v1.1.0)
-- **창 재배치 최소화**: 예전에는 전환 애니메이션의 매 프레임마다 `WindowManager.updateViewLayout()` 를 호출해 끊김이 있었습니다.
-  이제 전환을 시작할 때만 창을 여유 있는 "박스" 크기로 한 번 키우고, 애니메이션 중에는 `hostView` 의 크기·라운드·투명도만 바꿉니다.
-  끝나면 정확한 최종 크기로 한 번만 줄여 카드 바깥 터치가 아래 앱으로 그대로 전달됩니다.
-- **펼침/접힘 곡선**: 펼침은 살짝 스프링(오버슈트) ~380ms, 접힘은 부드러운 감속(PathInterpolator) ~320ms,
-  전환 중에는 내용을 하드웨어 레이어로 올리고 나가는 내용(0~45%)과 들어오는 내용(35~100%)을 부드럽게 교차 페이드합니다.
-- **카메라 구멍으로 빨려 들어가는 숨김/등장**: 숨길 때는 글자·아이콘이 먼저 사라지고 검은 알약이 카메라 쪽으로 작아지며(약 28dp 점) 빨려 들어갑니다.
-  다시 나타날 때는 같은 점에서 카메라 구멍 안쪽에서 밀려 나오듯 스프링으로 펼쳐집니다. 숨김 애니메이션 중에는 창을 건드리지 않고, 끝난 뒤에만 1×1 px 로 줄입니다.
+### 6) 부드러운 120Hz 애니메이션 (v1.2.0)
+- **매 프레임 `requestLayout()` 제거**: v1.1.1 은 애니메이션 프레임마다 `hostView` 의 `LayoutParams.width/height` 를 바꿔
+  전체 오버레이 뷰 계층의 measure/layout 을 60~120회/초 일으켰습니다.
+  v1.2.0 은 전용 `IslandMorphLayout` 이 알약/카드의 크기·모서리 반경·위치·테두리를 float 로 들고
+  `dispatchDraw()` 에서 직접 안티앨리어싱 채우기 + 둥근 Path 클리핑 + 테두리를 그립니다.
+  애니메이션 중에는 `setMorph()` → `invalidate()` 만 호출하고 `requestLayout()`·`updateViewLayout()` 은 0회입니다.
+  자식 내용 뷰들은 전환 시작 전에 각자의 최종 크기로 한 번만 고정 레이아웃됩니다.
+  충전 퍼센트 텍스트도 고정 높이(20dp)로 바꿔 숫자가 바뀌어도 재레이아웃이 없습니다.
+- **펼침/접힘 곡선**: 펼침은 살짝 스프링(오버슈트) ~380ms, 접힘은 부드러운 감속(PathInterpolator) ~320ms.
+  나가는 내용(0~35%)은 살짝 작아지며(1.0→0.94) 사라지고, 들어오는 내용(35~100%)은 살짝 커지며(0.94→1.0) 나타납니다.
+- **진짜 카메라 펀치홀 속으로 빨려 들어가는 숨김/등장**:
+  숨길 때는 카메라 렌즈 위치·크기(`DisplayCutout.boundingRects`, 없으면 알약 중앙 + 24dp 원)를 계산해
+  둥근 알약이 **진짜 원형(지름 ~24dp)** 으로 수축하며 렌즈 중심으로 이동합니다.
+  글자·아이콘은 0~30% 구간에서 안쪽으로 살짝 오므라들며(1.0→0.72) 먼저 사라지고,
+  검은 알약은 마지막 20%에서만 살짝 어두워지며 실제 검은 카메라 구멍에 삼켜진 것처럼 보입니다(수축 곡선 `PathInterpolator(0.45, 0, 0.85, 0.25)`, ~280ms).
+  다시 나타날 때는 같은 카메라 렌즈 원에서 출발해 `PathInterpolator(0.2, 0.9, 0.25, 1.0)` 약 340ms 로 피어나며,
+  내용은 0.28~0.95 구간에서 0.88→1.0 으로 살짝 커지며 나타납니다.
+  숨김/등장 중에는 창 크기를 건드리지 않고, 숨김이 끝난 뒤에만 창을 1×1 px 로 한 번 줄입니다.
 
 ### 7) 스크린샷 · 화면 녹화 방해 방지 (v1.1.1, `IslandNotificationListener.kt` + `DynamicIslandService.kt`)
 - **캡처·녹화 알림 완전 차단**: `CAPTURE_PACKAGES`(삼성 `com.samsung.android.app.smartcapture`·`scrollcapture`·`screenrecorder`·`capture`, `com.miui.screenrecorder`, `com.oneplus.screenrecord`, `com.coloros.screenrecorder`, `com.oplus.screenrecorder`, `com.huawei.screenrecorder`, `com.asus.screenrecorder`, `com.sonymobile.screenrecording`, `com.lge.screenrecord` 등)와 패키지·채널·태그 키워드로 스크린샷/녹화 알림을 걸러 아일랜드에 표시하지 않습니다.
@@ -114,11 +124,12 @@ android-dynamic-island/
 ├─ .github/workflows/build-apk.yml     # GitHub Actions: Java 17 + Gradle 8.10.2 → assembleDebug → APK 업로드
 ├─ build.gradle.kts / settings.gradle.kts / gradle.properties
 └─ app/
-   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.1.1 (versionCode 3)
+   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.2.0 (versionCode 4)
    └─ src/main/
       ├─ AndroidManifest.xml
       ├─ java/com/jihoon/dynamicisland/
-      │  ├─ DynamicIslandService.kt     # 오버레이 알약/카드 + 전환 애니메이션 + 녹화 중 숨김 + FLAG_SECURE
+      │  ├─ DynamicIslandService.kt     # 오버레이 알약/카드 + 모프 애니메이션 + 녹화 중 숨김 + FLAG_SECURE
+      │  ├─ IslandMorphLayout.kt       # v1.2.0: requestLayout 없는 모프 그리기 + 둥근 클리핑 + 테두리
       │  ├─ IslandNotificationListener.kt # MediaSession + 모든 알림 파싱 + 앱별 배지 + 캡처·녹화 알림 차단
       │  ├─ IslandPrefs.kt              # X/Y/너비/높이/대기 중 숨김/캡처에서 가리기 SharedPreferences
       │  ├─ BatteryReceiver.kt          # 충전·배터리 브로드캐스트
