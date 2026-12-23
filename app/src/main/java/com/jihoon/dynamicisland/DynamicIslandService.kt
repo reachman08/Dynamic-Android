@@ -88,6 +88,7 @@ class DynamicIslandService : Service() {
         private const val LOW_BATTERY_SHOW_MS = 4200L
         private const val TRANSFER_DONE_SHOW_MS = 1800L
         private const val TRANSIENT_SHOW_MS = 2300L
+        private const val IDLE_DEMO_SHOW_MS = 3600L
         private const val DRAG_LONG_PRESS_MS = 380L
 
         private const val MEDIA_CARD_HEIGHT_DP = 148f
@@ -235,6 +236,10 @@ class DynamicIslandService : Service() {
 
     // v1.3.2: GitHub 원격 캐릭터 팩 (filesDir/characters.json 캐시)
     private var remotePack: RemoteCharacterManager.RemotePack? = null
+
+    // v1.3.3: 배경 없는 단일 아이콘(프레임리스) 대기 상태
+    private var framelessIdle: Boolean = false
+    private var idleDemoTimeout: Runnable? = null
 
     // 드래그 상태
     private var draggingNow: Boolean = false
@@ -882,8 +887,9 @@ class DynamicIslandService : Service() {
             chargingPercentAnimator?.cancel()
             compactWave?.setPlaying(false)
             vWave?.setPlaying(false)
-            morphView?.setCharacter(false)
+            if (!framelessIdle) morphView?.setCharacter(false)
             hideOverlay(immediate = screenRecordingActive)
+            framelessIdle = false
             return
         }
 
@@ -984,7 +990,46 @@ class DynamicIslandService : Service() {
 
         configureContent(mode, displayProfile, dual, lowBattery)
         applyDecor(mode, displayProfile, profile, spec, dual, targetCat, lowBattery, expanded)
-        updateIdleCharacter(mode)
+        val wasFrameless = framelessIdle
+        val frameless = shouldBeFrameless(mode)
+        framelessIdle = frameless
+        if (!(wasFrameless && mode != Mode.IDLE)) updateIdleCharacter(mode, frameless)
+
+        if (frameless) {
+            // v1.3.3: 배경 없는 단일 아이콘 — 정사각 투명 히트박스(최소 44dp)에 아이콘만 깔끔하게
+            val span = framelessHitboxPx()
+            if (!visible) {
+                currentCat = targetCat
+                currentExpanded = false
+                startEmergeFromHidden(targetCat, span, span, span / 2f, strokeAccent, 0f, frameless = true)
+                updateTicker()
+                return
+            }
+            if (wasFrameless && targetCat == currentCat) {
+                sizeAnimator?.cancel(); sizeAnimator = null
+                emergeAnimator?.cancel(); emergeAnimator = null
+                hideAnimator?.cancel(); hideAnimator = null
+                edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
+                showCategoryNow(targetCat)
+                resetContentTransforms()
+                setWindowRest(span, span)
+                updateMorph(span, span, span / 2f, 0f, frameCx(span, 0f), strokeAccent, alpha = 1f, frameAlpha = 0f, charAlpha = 1f, applyPillAlpha = false)
+                currentExpanded = false
+                updateTicker()
+                return
+            }
+            // 카드/엣지 → 프레임리스 아이콘으로 복귀 (배경이 스르륵 사라지며 아이콘만 남음)
+            val fromCat = currentCat
+            sizeAnimator?.cancel(); sizeAnimator = null
+            emergeAnimator?.cancel(); emergeAnimator = null
+            hideAnimator?.cancel(); hideAnimator = null
+            edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
+            currentCat = targetCat
+            currentExpanded = false
+            animateMorphTo(fromCat, targetCat, span, span, span / 2f, strokeAccent, 0f, fromFrameless = false, toFrameless = true)
+            updateTicker()
+            return
+        }
 
         if (!visible) {
             currentCat = targetCat
@@ -994,7 +1039,7 @@ class DynamicIslandService : Service() {
             return
         }
 
-        if (targetCat == currentCat) {
+        if (targetCat == currentCat && !wasFrameless) {
             sizeAnimator?.cancel(); sizeAnimator = null
             emergeAnimator?.cancel(); emergeAnimator = null
             hideAnimator?.cancel(); hideAnimator = null
@@ -1029,7 +1074,7 @@ class DynamicIslandService : Service() {
         edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
         currentCat = targetCat
         currentExpanded = expanded
-        animateMorphTo(fromCat, targetCat, targetW, targetH, targetRadius, strokeAccent, reserve)
+        animateMorphTo(fromCat, targetCat, targetW, targetH, targetRadius, strokeAccent, reserve, fromFrameless = wasFrameless)
         updateTicker()
     }
 
@@ -1173,12 +1218,42 @@ class DynamicIslandService : Service() {
     }
 
     /** v1.3.2: IDLE 대기 캐릭터/상태 점을 오버레이에 반영. 이벤트 모드에서는 캐릭터를 즉시 숨김. */
-    private fun updateIdleCharacter(mode: Mode) {
-        val mv = morphView ?: return
+    private fun updateIdleCharacter(mode: Mode, frameless: Boolean = false) {
         if (mode != Mode.IDLE) {
-            mv.setCharacter(false)
+            morphView?.setCharacter(false)
             return
         }
+        applyIdleCharacter(visible = true, frameless = frameless)
+    }
+
+    /** v1.3.3: 현재 대기 캐릭터 설정을 오버레이에 반영 (프레임리스 크기·그림자 포함) */
+    private fun applyIdleCharacter(visible: Boolean, frameless: Boolean) {
+        val mv = morphView ?: return
+        val (id, remote, _) = resolveIdleCharacter()
+        val accent = IslandCharacterPalette.parseHex(prefs.characterAccentHex, Color.WHITE)
+        val speed = when (prefs.characterSpeed) {
+            0 -> 0.7f
+            2 -> 1.4f
+            else -> 1f
+        }
+        mv.setCharacter(
+            visible = visible,
+            id = id,
+            accent = accent,
+            animEnabled = prefs.characterAnim,
+            speed = speed,
+            lowPower = prefs.characterLowPower,
+            remote = remote,
+            showIdleDot = prefs.showIdleDot,
+            dotColor = IslandMorphProfiles.spec(IslandProfileType.IDLE).accent,
+            iconSizePx = if (frameless) idleIconSizePx() else 0f,
+            frameless = frameless,
+            shadow = prefs.idleIconShadow
+        )
+    }
+
+    /** v1.3.3: 선택된 대기 캐릭터 id·원격 정의·실제 그림 여부(PILL 은 그림 없음) */
+    private fun resolveIdleCharacter(): Triple<String, RemoteCharacter?, Boolean> {
         val requested = prefs.idleCharacter
         val remote = remotePack?.characters?.firstOrNull { it.id.equals(requested, ignoreCase = true) }
         val builtin = IslandCharacters.findBuiltin(requested)
@@ -1187,24 +1262,18 @@ class DynamicIslandService : Service() {
             builtin != null -> builtin.id
             else -> IslandPrefs.DEFAULT_IDLE_CHARACTER
         }
-        val accent = IslandCharacterPalette.parseHex(prefs.characterAccentHex, Color.WHITE)
-        val speed = when (prefs.characterSpeed) {
-            0 -> 0.7f
-            2 -> 1.4f
-            else -> 1f
-        }
-        mv.setCharacter(
-            visible = true,
-            id = id,
-            accent = accent,
-            animEnabled = prefs.characterAnim,
-            speed = speed,
-            lowPower = prefs.characterLowPower,
-            remote = remote,
-            showIdleDot = prefs.showIdleDot,
-            dotColor = IslandMorphProfiles.spec(IslandProfileType.IDLE).accent
-        )
+        val draws = remote != null || !id.equals("PILL", ignoreCase = true)
+        return Triple(id, remote, draws)
     }
+
+    private fun idleIconSizePx(): Float = dpF(prefs.idleIconSizeDp.toFloat())
+
+    /** v1.3.3: 프레임리스 단일 아이콘의 투명 터치 히트박스(정사각) — 최소 44dp */
+    private fun framelessHitboxPx(): Float = max(dpF(44f), idleIconSizePx() + dpF(8f))
+
+    /** v1.3.3: 지금 이 모드가 배경 없는 단일 아이콘으로 표시되어야 하는지 */
+    private fun shouldBeFrameless(mode: Mode): Boolean =
+        mode == Mode.IDLE && prefs.idleFramelessIcon && resolveIdleCharacter().third
 
     /**
      * 자식 내용 뷰들을 각자의 "최종 목표 크기" 로 한 번만 고정합니다.
@@ -1395,7 +1464,10 @@ class DynamicIslandService : Service() {
         top: Float,
         cx: Float,
         stroke: Int?,
-        alpha: Float = 1f
+        alpha: Float = 1f,
+        frameAlpha: Float = 1f,
+        charAlpha: Float = 1f,
+        applyPillAlpha: Boolean = true
     ) {
         val mv = morphView ?: return
         currentStroke = stroke
@@ -1410,7 +1482,9 @@ class DynamicIslandService : Service() {
             stroke = strokeColor,
             strokePx = strokePx,
             fill = Color.BLACK,
-            alpha = (alpha * pillAlphaScale()).coerceIn(0f, 1f)
+            alpha = if (applyPillAlpha) (alpha * pillAlphaScale()).coerceIn(0f, 1f) else alpha.coerceIn(0f, 1f),
+            frameAlpha = frameAlpha,
+            charAlpha = charAlpha
         )
         currentW = w
         currentH = h
@@ -1506,7 +1580,8 @@ class DynamicIslandService : Service() {
         toH: Float,
         toRadius: Float,
         stroke: Int?,
-        reserve: Float
+        reserve: Float,
+        frameless: Boolean = false
     ) {
         val root = rootView ?: return
         val mv = morphView ?: return
@@ -1534,8 +1609,17 @@ class DynamicIslandService : Service() {
         val startCx = anchor.cx.coerceIn(dot / 2f, max(dot / 2f, windowWidth() - dot / 2f))
         val endCxRaw = frameCx(toW, reserve)
         val targetCx = if (endCxRaw.isNaN()) windowWidth() / 2f else endCxRaw
+        // v1.3.3: 프레임리스 등장은 큰 창 박스 한가운데에서 아이콘이 자리 잡습니다(카메라는 상단 고정).
+        val targetTop = if (frameless && prefs.placement != IslandPrefs.PLACEMENT_CAMERA) {
+            (windowHeight() - toH) / 2f
+        } else 0f
 
-        updateMorph(dot, dot, dot / 2f, startTop, startCx, stroke, alpha = 1f)
+        updateMorph(
+            dot, dot, dot / 2f, startTop, startCx, stroke, alpha = 1f,
+            frameAlpha = if (frameless) 0f else 1f,
+            charAlpha = if (frameless) 0f else 1f,
+            applyPillAlpha = !frameless
+        )
 
         val anim = ValueAnimator.ofFloat(0f, 1f)
         anim.duration = EMERGE_DURATION_MS
@@ -1546,9 +1630,14 @@ class DynamicIslandService : Service() {
             val w = lerpF(dot, toW, t)
             val h = lerpF(dot, toH, t)
             val r = lerpF(dot / 2f, toRadius, t)
-            val top = lerpF(startTop, 0f, t)
+            val top = lerpF(startTop, targetTop, t)
             val cx = lerpF(startCx, targetCx, t)
-            updateMorph(w, h, r, top, cx, stroke, alpha = 1f)
+            updateMorph(
+                w, h, r, top, cx, stroke, alpha = 1f,
+                frameAlpha = if (frameless) 0f else 1f,
+                charAlpha = if (frameless) t.coerceIn(0f, 1f) else 1f,
+                applyPillAlpha = !frameless
+            )
 
             val fade = ((f - 0.28f) / (0.95f - 0.28f)).coerceIn(0f, 1f)
             val sc = lerpF(0.88f, 1f, fade)
@@ -1588,7 +1677,9 @@ class DynamicIslandService : Service() {
         toH: Float,
         toRadius: Float,
         stroke: Int?,
-        reserve: Float
+        reserve: Float,
+        fromFrameless: Boolean = false,
+        toFrameless: Boolean = false
     ) {
         val fromW = max(1f, currentW)
         val fromH = max(1f, currentH)
@@ -1608,6 +1699,45 @@ class DynamicIslandService : Service() {
         val toProfile = currentProfile
         val spec = IslandMorphProfiles.spec(toProfile, lowBatteryLevel != null)
 
+        // v1.3.3: 프레임리스 아이콘 ⇄ 블랙 카드 모프 — 아이콘 위치에서 카드가 솟아오르고, 다시 아이콘으로 수축
+        val framelessMove = fromFrameless || toFrameless
+        val centeredBox = prefs.placement != IslandPrefs.PLACEMENT_CAMERA
+        val boxLeft = windowLeft()
+        val span = framelessHitboxPx()
+        val iconCenterScreenX = when (prefs.placement) {
+            IslandPrefs.PLACEMENT_EDGE_LEFT -> dpF(prefs.edgeMarginDp.toFloat()) + span / 2f
+            IslandPrefs.PLACEMENT_EDGE_RIGHT -> screenWidthPx() - dpF(prefs.edgeMarginDp.toFloat()) - span / 2f
+            IslandPrefs.PLACEMENT_FREE -> prefs.posXRatio * screenWidthPx()
+            else -> screenWidthPx() / 2f + dpF(prefs.offsetXDp.toFloat())
+        }
+        val iconLocalX = if (framelessMove) (iconCenterScreenX - boxLeft).coerceIn(0f, windowWidth()) else 0f
+        val cardLocalX = if (!framelessMove) {
+            windowWidth() / 2f
+        } else if (toFrameless && prefs.placement == IslandPrefs.PLACEMENT_FREE && expansionAnchor() != 0) {
+            val sw = screenWidthPx()
+            val cx = prefs.posXRatio * sw
+            val half = compactGlyphHalfW()
+            val safe = dpF(8f)
+            val xRest = if (expansionAnchor() == -1) cx - half else cx + half - fromW
+            val xr = if (fromW <= sw - safe * 2f) xRest.coerceIn(safe, sw - fromW - safe) else xRest
+            (xr + fromW / 2f) - boxLeft
+        } else {
+            val raw = frameCx(if (fromFrameless) toW else fromW, reserve)
+            if (raw.isNaN()) windowWidth() / 2f else raw
+        }
+        val startCx0 = if (fromFrameless) iconLocalX else cardLocalX
+        val endCx0 = if (toFrameless) iconLocalX else cardLocalX
+        val frameAt: (Float) -> Float = { f ->
+            if (!framelessMove) 1f
+            else if (fromFrameless) (f / 0.35f).coerceIn(0f, 1f)
+            else 1f - ((f - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        }
+        val charAt: (Float) -> Float = { f ->
+            if (!framelessMove) 1f
+            else if (fromFrameless) 1f - (f / 0.30f).coerceIn(0f, 1f)
+            else ((f - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        }
+
         prepareTransition(fromCat, toCat)
         fromView?.let {
             it.alpha = 1f
@@ -1620,7 +1750,15 @@ class DynamicIslandService : Service() {
             it.scaleY = 0.94f
         }
 
-        updateMorph(fromW, fromH, fromRadius, 0f, frameCx(fromW, reserve), stroke, alpha = 1f)
+        if (framelessMove) {
+            val top0 = if (centeredBox) (windowHeight() - fromH) / 2f else 0f
+            updateMorph(
+                fromW, fromH, fromRadius, top0, startCx0, stroke, alpha = 1f,
+                frameAlpha = frameAt(0f), charAlpha = charAt(0f), applyPillAlpha = false
+            )
+        } else {
+            updateMorph(fromW, fromH, fromRadius, 0f, frameCx(fromW, reserve), stroke, alpha = 1f)
+        }
 
         val expanding = toExpanded && !fromExpanded
         val anim = ValueAnimator.ofFloat(0f, 1f)
@@ -1640,7 +1778,16 @@ class DynamicIslandService : Service() {
             val w = lerpF(fromW, toW, t)
             val h = lerpF(fromH, toH, t)
             val r = lerpF(fromRadius, toRadius, t.coerceIn(0f, 1f))
-            updateMorph(w, h, r, 0f, frameCx(w, reserve), stroke, alpha = 1f)
+            if (framelessMove) {
+                val top = if (centeredBox) (windowHeight() - h) / 2f else 0f
+                val cx = lerpF(startCx0, endCx0, t)
+                updateMorph(
+                    w, h, r, top, cx, stroke, alpha = 1f,
+                    frameAlpha = frameAt(f), charAlpha = charAt(f), applyPillAlpha = false
+                )
+            } else {
+                updateMorph(w, h, r, 0f, frameCx(w, reserve), stroke, alpha = 1f)
+            }
 
             val fromA = (1f - f / 0.35f).coerceIn(0f, 1f)
             fromView?.alpha = fromA
@@ -1702,10 +1849,12 @@ class DynamicIslandService : Service() {
         edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
         v.animate().cancel()
         mv.setBubble(false, 0f, 0f, 0f, 0, -1f)
-        mv.setCharacter(false)
+        val hideFromFrameless = framelessIdle
+        if (!hideFromFrameless) mv.setCharacter(false)
 
         if (immediate) {
             mv.alpha = 1f
+            mv.setCharacter(false)
             resetContentTransforms()
             mv.setDecor(0, 0f, false, -1f, Color.WHITE, 3f, false, 0xFF30D158.toInt())
             v.visibility = View.INVISIBLE
@@ -1722,6 +1871,47 @@ class DynamicIslandService : Service() {
         val fromTop = currentTop
         val fromCx = if (currentCenterX > 0f) currentCenterX else windowWidth() / 2f
         val hideStroke = currentStroke
+
+        // v1.3.3: 프레임리스 아이콘은 검정 점 없이 제자리에서 살짝 작아지며 스르륵 사라집니다.
+        if (hideFromFrameless) {
+            val anim = ValueAnimator.ofFloat(0f, 1f)
+            anim.duration = HIDE_DURATION_MS
+            anim.interpolator = PathInterpolator(0.45f, 0.0f, 0.85f, 0.25f)
+            anim.addUpdateListener { va ->
+                val f = va.animatedFraction
+                val k = 1f - f
+                val sc = 0.55f + 0.45f * k
+                updateMorph(
+                    fromW * sc, fromH * sc, fromW * 0.5f, 0f, fromCx, null, alpha = 1f,
+                    frameAlpha = 0f, charAlpha = k, applyPillAlpha = false
+                )
+            }
+            var cancelled = false
+            anim.addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    if (hideAnimator === animation) hideAnimator = null
+                    if (cancelled) return
+                    if (!visible) {
+                        mv.alpha = 1f
+                        mv.setCharacter(false)
+                        resetContentTransforms()
+                        mv.setDecor(0, 0f, false, -1f, Color.WHITE, 3f, false, 0xFF30D158.toInt())
+                        v.visibility = View.INVISIBLE
+                        v.alpha = 0f
+                        currentCat = Cat.NONE
+                        currentExpanded = false
+                        shrinkWindowToPoint(v)
+                    }
+                }
+            })
+            hideAnimator = anim
+            anim.start()
+            return
+        }
 
         val anchor = anchorCircleLocal()
         val maxDot = max(1f, minOf(fromW, fromH, windowWidth(), windowHeight()))
@@ -1853,6 +2043,11 @@ class DynamicIslandService : Service() {
         showCategoryNow(toCat)
     }
 
+    private fun windowLeft(): Float {
+        val lp = rootView?.layoutParams as? WindowManager.LayoutParams
+        return (lp?.x ?: 0).toFloat()
+    }
+
     private fun windowWidth(): Float {
         val root = rootView
         val lp = root?.layoutParams as? WindowManager.LayoutParams
@@ -1899,6 +2094,31 @@ class DynamicIslandService : Service() {
         val marginPx = dp(prefs.edgeMarginDp)
         var x: Int
         var y: Int
+        // v1.3.3: 프레임리스 단일 아이콘은 정사각 히트박스를 같은 중심(자유=posX/posY, 엣지=가장자리, 카메라=상단 중앙)에 놓습니다.
+        if (framelessIdle) {
+            when (prefs.placement) {
+                IslandPrefs.PLACEMENT_EDGE_LEFT -> {
+                    x = marginPx
+                    y = (prefs.posYRatio * sh).toInt() - h / 2
+                }
+                IslandPrefs.PLACEMENT_EDGE_RIGHT -> {
+                    x = sw - w - marginPx
+                    y = (prefs.posYRatio * sh).toInt() - h / 2
+                }
+                IslandPrefs.PLACEMENT_FREE -> {
+                    x = (prefs.posXRatio * sw - w / 2f).toInt()
+                    y = (prefs.posYRatio * sh - h / 2f).toInt()
+                }
+                else -> {
+                    val ccx = sw / 2f + dpF(prefs.offsetXDp.toFloat())
+                    x = (ccx - w / 2f).toInt()
+                    y = prefs.offsetYDp
+                }
+            }
+            x = x.coerceIn(0, max(0, sw - w))
+            y = y.coerceIn(0, max(0, sh - h))
+            return Pair(x, y)
+        }
         when (prefs.placement) {
             IslandPrefs.PLACEMENT_EDGE_LEFT -> {
                 x = marginPx
@@ -2611,11 +2831,27 @@ class DynamicIslandService : Service() {
             }
             Mode.DEMO_EXPANDED -> {
                 demoActive = false
+                idleDemoTimeout?.let { handler.removeCallbacks(it) }
+                idleDemoTimeout = null
                 applyMode()
             }
             Mode.IDLE -> {
                 if (mediaInfo != null) {
                     userExpanded = true
+                    applyMode()
+                } else if (framelessIdle) {
+                    // v1.3.3: 배경 없는 아이콘을 툭 누르면 블랙 카드가 아이콘 위치에서 솟아오르고, 잠시 후 다시 접힙니다
+                    demoActive = true
+                    idleDemoTimeout?.let { handler.removeCallbacks(it) }
+                    val r = Runnable {
+                        idleDemoTimeout = null
+                        if (demoActive) {
+                            demoActive = false
+                            applyMode()
+                        }
+                    }
+                    idleDemoTimeout = r
+                    handler.postDelayed(r, IDLE_DEMO_SHOW_MS)
                     applyMode()
                 }
             }

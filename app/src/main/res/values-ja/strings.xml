@@ -258,4 +258,10 @@
     <string name="update_downloaded">ダウンロード完了。インストーラーを開いています…</string>
     <string name="update_download_failed">ダウンロードに失敗しました：%1$s</string>
     <string name="update_need_install_permission">Dynamic Android に「提供元不明のアプリのインストール」を許可してから、もう一度インストールを押してください。</string>
+    <!-- v1.3.3 背景なしの単一アイコン -->
+    <string name="pref_idle_frameless">背景なしでアイコンだけ表示</string>
+    <string name="pref_idle_frameless_desc">待機中は黒いピルの背景を隠し、キャラクターのアイコンだけを画面に表示します。クラシックピルを選ぶと、この設定に関係なくピルで表示されます。</string>
+    <string name="pref_idle_icon_shadow">明るい背景用の影</string>
+    <string name="pref_idle_icon_shadow_desc">明るい壁紙でもアイコンが見えやすいよう、後ろに控えめな黒い影を敷きます。暗い背景ではほとんど見えません。</string>
+    <string name="slider_idle_icon_size">アイコン単体サイズ</string>
 </resources>

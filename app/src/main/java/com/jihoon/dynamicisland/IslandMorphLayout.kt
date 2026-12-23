@@ -5,10 +5,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.widget.FrameLayout
+import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -153,6 +157,21 @@ class IslandMorphLayout @JvmOverloads constructor(
     private var charShownAt = 0L
     private var charFrameRunning = false
 
+    // ---- v1.3.3 배경 없는 단일 아이콘(프레임리스) ----
+    /** 배경(알약 채움·테두리·글로우·링·체크·자식) 0~1 배율. 0 이면 배경 없이 캐릭터만 그림. */
+    private var frameFillAlpha = 1f
+    /** 캐릭터 0~1 배율 (등장·전환 페이드) */
+    private var charAlphaMul = 1f
+    /** >0 이면 대기 캐릭터를 이 크기(px)로 그림 (아이콘 단독 크기) */
+    private var charIconSizePx = 0f
+    /** 프레임리스 대기 모드 여부 */
+    private var charFrameless = false
+    /** 밝은 배경용 은은한 검정 헤일로/드롭섀도우 */
+    private var charShadow = true
+    private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private var haloShader: RadialGradient? = null
+    private var haloRadius = 0f
+
     private val charFrame = object : Runnable {
         override fun run() {
             if (!charFrameRunning) return
@@ -193,12 +212,16 @@ class IslandMorphLayout @JvmOverloads constructor(
         lowPower: Boolean = false,
         remote: RemoteCharacter? = null,
         showIdleDot: Boolean = false,
-        dotColor: Int = 0xFF4DA3FF.toInt()
+        dotColor: Int = 0xFF4DA3FF.toInt(),
+        iconSizePx: Float = 0f,
+        frameless: Boolean = false,
+        shadow: Boolean = true
     ) {
         val idChanged = charId != id || charRemote !== remote
         if (charVisible == visible && !idChanged && charAccent == accent &&
             charAnimEnabled == animEnabled && charSpeed == speed && charLowPower == lowPower &&
-            charShowDot == showIdleDot && charDotColor == dotColor
+            charShowDot == showIdleDot && charDotColor == dotColor &&
+            charIconSizePx == iconSizePx && charFrameless == frameless && charShadow == shadow
         ) return
         val wasVisible = charVisible
         charVisible = visible
@@ -210,6 +233,9 @@ class IslandMorphLayout @JvmOverloads constructor(
         charRemote = remote
         charShowDot = showIdleDot
         charDotColor = dotColor
+        charIconSizePx = iconSizePx
+        charFrameless = frameless
+        charShadow = shadow
         if (visible && (!wasVisible || idChanged || !animEnabled)) charShownAt = SystemClock.uptimeMillis()
         updateCharLoop()
         invalidate()
@@ -237,16 +263,21 @@ class IslandMorphLayout @JvmOverloads constructor(
         stroke: Int = DEFAULT_STROKE_COLOR,
         strokePx: Float = context.dpF(1f),
         fill: Int = Color.BLACK,
-        alpha: Float = 1f
+        alpha: Float = 1f,
+        frameAlpha: Float = 1f,
+        charAlpha: Float = 1f
     ) {
         val nw = maxOf(0f, w)
         val nh = maxOf(0f, h)
         val nr = maxOf(0f, radius)
         val cxChanged = if (cx.isNaN() && centerX.isNaN()) false else cx != centerX
         val alphaChanged = alpha != this.alpha
+        val fa = frameAlpha.coerceIn(0f, 1f)
+        val ca = charAlpha.coerceIn(0f, 1f)
         val changed = nw != pillW || nh != pillH || nr != cornerRadius ||
             top != topOffset || cxChanged || stroke != strokeColor ||
-            strokePx != strokeWidthPx || fill != fillColor || alphaChanged
+            strokePx != strokeWidthPx || fill != fillColor || alphaChanged ||
+            fa != frameFillAlpha || ca != charAlphaMul
         if (!changed) return
 
         pillW = nw
@@ -257,6 +288,8 @@ class IslandMorphLayout @JvmOverloads constructor(
         fillColor = fill
         strokeColor = stroke
         strokeWidthPx = strokePx
+        frameFillAlpha = fa
+        charAlphaMul = ca
         if (alphaChanged) this.alpha = alpha
         invalidate()
     }
@@ -345,6 +378,13 @@ class IslandMorphLayout @JvmOverloads constructor(
         val r = cornerRadius.coerceIn(0f, min(w, h) / 2f)
         pillRect.set(left, top, left + w, top + h)
 
+        // v1.3.3: 프레임리스 — 배경(알약 채움·테두리·자식) 없이 캐릭터 단일 아이콘만 그립니다.
+        val frameA = frameFillAlpha.coerceIn(0f, 1f)
+        if (frameA <= 0.004f) {
+            drawFramelessIcon(canvas, cx, top + h / 2f, w, h)
+            return
+        }
+
         val time = SystemClock.uptimeMillis()
         val breath: Float = if (glowPulse) {
             0.55f + 0.45f * (0.5f + 0.5f * sin(time / 1500f * TWO_PI)).toFloat()
@@ -379,7 +419,7 @@ class IslandMorphLayout @JvmOverloads constructor(
         }
 
         // 1) 알약/카드 채우기 (안티앨리어싱)
-        fillPaint.color = fillColor
+        fillPaint.color = scaleAlpha(fillColor, frameA)
         canvas.drawRoundRect(pillRect, r, r, fillPaint)
 
         // 2) 둥근 사각형으로 클리핑하고 자식 내용을 한 번에 그림.
@@ -403,13 +443,22 @@ class IslandMorphLayout @JvmOverloads constructor(
             } else {
                 val now = SystemClock.uptimeMillis()
                 val fade = if (charAnimEnabled) ((now - charShownAt) / 220f).coerceIn(0f, 1f) else 1f
-                val box = if (h > w * 1.25f) min(w * 0.82f, h * 0.32f) else min(h * 0.74f, w * 0.32f)
-                val tSec = if (charAnimEnabled) ((now - charShownAt) / 1000f) * charSpeed else 0f
-                val layer = if (fade < 0.995f) {
-                    canvas.saveLayerAlpha(pillRect.left, 0f, pillRect.right, h, (fade * 255f).toInt().coerceIn(0, 255))
-                } else -1
-                IslandCharacterRenderer.draw(canvas, charId, ccx, ccy, box, tSec, charAccent, charRemote)
-                if (layer >= 0) canvas.restoreToCount(layer)
+                val effA = (fade * charAlphaMul).coerceIn(0f, 1f)
+                val box = if (charFrameless && charIconSizePx > 0.5f) {
+                    min(charIconSizePx, min(w, h) * 0.98f)
+                } else if (h > w * 1.25f) {
+                    min(w * 0.82f, h * 0.32f)
+                } else {
+                    min(h * 0.74f, w * 0.32f)
+                }
+                if (effA > 0.004f) {
+                    val tSec = if (charAnimEnabled) ((now - charShownAt) / 1000f) * charSpeed else 0f
+                    val layer = if (effA < 0.995f) {
+                        canvas.saveLayerAlpha(pillRect.left, 0f, pillRect.right, h, (effA * 255f).toInt().coerceIn(0, 255))
+                    } else -1
+                    IslandCharacterRenderer.draw(canvas, charId, ccx, ccy, box, tSec, charAccent, charRemote)
+                    if (layer >= 0) canvas.restoreToCount(layer)
+                }
             }
         }
 
@@ -420,7 +469,7 @@ class IslandMorphLayout @JvmOverloads constructor(
             val ccy = pillRect.centerY() + topOffset
             val scale = if (glowPulse) 0.92f + 0.08f * breath else 1f
             val k = s * 0.46f * scale
-            checkPaint.color = checkColor
+            checkPaint.color = scaleAlpha(checkColor, frameA)
             checkPaint.strokeWidth = (s * 0.11f).coerceAtLeast(context.dpF(2f))
             checkPath.reset()
             checkPath.moveTo(ccx - k * 0.48f, ccy + 0.04f * k)
@@ -432,7 +481,7 @@ class IslandMorphLayout @JvmOverloads constructor(
 
         // 3) 알약 안쪽 테두리 글로우 (창 밖으로 잘리지 않도록 안쪽에 그림)
         if (glowAlpha > 0f && Color.alpha(glowColor) != 0 && w > 4f && h > 4f) {
-            val a = (glowAlpha * breath).coerceIn(0f, 1f)
+            val a = (glowAlpha * breath * frameA).coerceIn(0f, 1f)
             val minDim = min(w, h)
             val outerW = (minDim * 0.16f).coerceIn(context.dpF(2.5f), context.dpF(7f))
             val innerW = (minDim * 0.075f).coerceIn(context.dpF(1.5f), context.dpF(3.5f))
@@ -461,7 +510,7 @@ class IslandMorphLayout @JvmOverloads constructor(
                 decorRect.set(left + insetO, top + insetO, left + w - insetO, top + h - insetO)
                 val rrO = (r - insetO).coerceAtLeast(0f)
                 glowPaint.strokeWidth = outerW
-                glowPaint.color = withAlpha(borderGlowColor, 0.30f * breath)
+                glowPaint.color = withAlpha(borderGlowColor, 0.30f * breath * frameA)
                 canvas.drawRoundRect(decorRect, rrO, rrO, glowPaint)
 
                 val innerW = context.dpF(1.4f)
@@ -469,7 +518,7 @@ class IslandMorphLayout @JvmOverloads constructor(
                 decorRect.set(left + insetI, top + insetI, left + w - insetI, top + h - insetI)
                 val rrI = (r - insetI).coerceAtLeast(0f)
                 glowPaint.strokeWidth = innerW
-                glowPaint.color = withAlpha(borderGlowColor, 0.85f)
+                glowPaint.color = withAlpha(borderGlowColor, 0.85f * frameA)
                 canvas.drawRoundRect(decorRect, rrI, rrI, glowPaint)
             }
         }
@@ -491,10 +540,10 @@ class IslandMorphLayout @JvmOverloads constructor(
                 val ccy = top + h / 2f
                 ringRect.set(ccx - d / 2f, ccy - d / 2f, ccx + d / 2f, ccy + d / 2f)
                 ringPaint.strokeWidth = sw
-                ringPaint.color = withAlpha(ringColor, 0.24f)
+                ringPaint.color = withAlpha(ringColor, 0.24f * frameA)
                 canvas.drawArc(ringRect, -90f, 360f, false, ringPaint)
                 if (progress > 0.001f) {
-                    ringPaint.color = ringColor
+                    ringPaint.color = withAlpha(ringColor, frameA)
                     canvas.drawArc(ringRect, -90f, 360f * progress, false, ringPaint)
                 }
             } else if (w > inset * 2f + 2f && h > inset * 2f + 2f) {
@@ -505,9 +554,9 @@ class IslandMorphLayout @JvmOverloads constructor(
                 val len = ringMeasure.length
                 if (len > 0.5f) {
                     ringPaint.strokeWidth = sw
-                    ringPaint.color = withAlpha(ringColor, 0.24f)
+                    ringPaint.color = withAlpha(ringColor, 0.24f * frameA)
                     canvas.drawPath(ringPath, ringPaint)
-                    ringPaint.color = ringColor
+                    ringPaint.color = withAlpha(ringColor, frameA)
                     ringSegPath.reset()
                     val stop = len * progress
                     if (stop > 0.1f && ringMeasure.getSegment(0f, stop, ringSegPath, true)) {
@@ -523,10 +572,61 @@ class IslandMorphLayout @JvmOverloads constructor(
             val inset = sw / 2f
             strokeRect.set(left + inset, top + inset, left + w - inset, top + h - inset)
             val sr = (r - inset).coerceAtLeast(0f)
-            strokePaint.color = strokeColor
+            strokePaint.color = scaleAlpha(strokeColor, frameA)
             strokePaint.strokeWidth = sw
             canvas.drawRoundRect(strokeRect, sr, sr, strokePaint)
         }
+    }
+
+    /**
+     * v1.3.3: 배경 없이 캐릭터 단일 아이콘만 그립니다.
+     * 밝은 배경화면에서도 또렷하도록 은은한 검정 RadialGradient 헤일로(드롭섀도우)를 캐릭터 뒤에 1회 그립니다.
+     */
+    private fun drawFramelessIcon(canvas: Canvas, cx: Float, cy: Float, w: Float, h: Float) {
+        if (!charVisible || !charDrawsCharacter()) return
+        val now = SystemClock.uptimeMillis()
+        val fade = if (charAnimEnabled) ((now - charShownAt) / 220f).coerceIn(0f, 1f) else 1f
+        val effA = (fade * charAlphaMul).coerceIn(0f, 1f)
+        if (effA <= 0.004f) return
+        // 창(히트박스)이 줄어드는 숨김 애니메이션에서도 아이콘이 함께 작아지도록 비율을 곱합니다.
+        val restSpan = max(context.dpF(44f), charIconSizePx + context.dpF(8f))
+        val spanK = if (restSpan > 0.5f) (min(w, h) / restSpan).coerceIn(0.25f, 1.05f) else 1f
+        val baseBox = if (charFrameless && charIconSizePx > 0.5f) charIconSizePx else min(w, h) * 0.74f
+        val box = baseBox * spanK
+        val tSec = if (charAnimEnabled) ((now - charShownAt) / 1000f) * charSpeed else 0f
+        val haloPad = context.dpF(8.5f)
+        val layerHalf = box * 0.5f + haloPad
+        val layer = if (effA < 0.995f) {
+            canvas.saveLayerAlpha(cx - layerHalf, cy - layerHalf, cx + layerHalf, cy + layerHalf, (effA * 255f).toInt().coerceIn(0, 255))
+        } else -1
+        if (charShadow) drawHalo(canvas, cx, cy, box)
+        IslandCharacterRenderer.draw(canvas, charId, cx, cy, box, tSec, charAccent, charRemote)
+        if (layer >= 0) canvas.restoreToCount(layer)
+    }
+
+    /** v1.3.3: 부드러운 검정 방사형 헤일로. 하드웨어 가속에서도 동작하고 크기별로 한 번만 셰이더를 만듭니다. */
+    private fun drawHalo(canvas: Canvas, cx: Float, cy: Float, box: Float) {
+        val radius = box * 0.5f + context.dpF(7f)
+        if (haloShader == null || abs(haloRadius - radius) > 0.4f) {
+            val edge = (box * 0.5f / radius).coerceIn(0.25f, 0.92f)
+            haloRadius = radius
+            haloShader = RadialGradient(
+                0f, 0f, radius,
+                intArrayOf(0x59000000, 0x56000000, 0x1C000000, 0x00000000),
+                floatArrayOf(0f, edge, edge + (1f - edge) * 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        haloPaint.shader = haloShader
+        canvas.save()
+        canvas.translate(cx, cy + context.dpF(1.5f))
+        canvas.drawCircle(0f, 0f, radius, haloPaint)
+        canvas.restore()
+    }
+
+    private fun scaleAlpha(color: Int, k: Float): Int {
+        val a = (Color.alpha(color) * k.coerceIn(0f, 1f)).toInt().coerceIn(0, 255)
+        return (color and 0x00FFFFFF) or (a shl 24)
     }
 
     private fun withAlpha(color: Int, alpha: Float): Int {

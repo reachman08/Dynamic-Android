@@ -1,10 +1,10 @@
 {
-  "latestVersionCode": 7,
-  "latestVersionName": "1.3.2",
+  "latestVersionCode": 8,
+  "latestVersionName": "1.3.3",
   "apkUrl": "https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk",
-  "sha256": "ca9259fc65ca37788efa52fc6437a003e8dd0211d638f44eecfe75d8269b94ed",
-  "releasedAt": "2026-12-23T13:48:00+09:00",
-  "notes_ko": "① 대기 중 거슬리던 파란 점 제거(대기 상태 점 표시 토글, 기본 OFF)\n② 대기 캐릭터 16종(4열 그리드 미리보기 터치 선택) — 고양이·강아지·토끼·곰·판다·부엉이·펭귄·젤리·유령·로봇·외계인·구름·별·초승달·하트·클래식 알약\n③ 캐릭터 색상 8색 · 애니메이션 ON/OFF · 속도 3단계 · 저전력(15fps)\n④ GitHub 원격 캐릭터 팩 업데이트(보너스 커피잔·불꽃·왕관·음표) + 오프라인 캐시\n⑤ GitHub 인앱 앱 업데이트(업데이트 확인 → 다운로드 → 바로 설치)\n⑥ 가운데 배치 시 알림·카드가 캐릭터 중심으로 좌우 대칭 확장, 가장자리 근처는 반대쪽으로만 펼침\n⑦ 세로 엣지 TRANSFER·TIMER 진행 링이 정원에 딱 맞게 모핑(완료 체크는 정사각 스쿼클)",
-  "notes_en": "1) Removed the annoying blue idle dot (Show idle status dot toggle, off by default)\n2) 16 idle characters with a 4-column preview grid — cat, puppy, bunny, bear, panda, owl, penguin, jelly, ghost, robot, alien, cloud, star, moon, heart, classic pill\n3) 8 character colors, animation on/off, 3 speeds, low-power 15 fps\n4) GitHub remote character pack update (bonus coffee, flame, crown, music note) with offline cache\n5) In-app GitHub app update (check → download → install)\n6) Expanded cards open symmetrically around the character when placed near the center; near an edge they grow inward\n7) Vertical edge TRANSFER/TIMER rings morph into a true circle (done check into a squircle)",
-  "notes_ja": "① 待機中の気になる青いドットを廃止（待機ドット表示トグル、初期値オフ）\n② 待機キャラクター16種（4列グリッドのプレビューをタップ選択）— ねこ・いぬ・うさぎ・くま・パンダ・ふくろう・ペンギン・ゼリー・おばけ・ロボット・宇宙人・くも・ほし・みかづき・ハート・クラシックピル\n③ キャラクターの色8色・アニメーションON/OFF・速度3段階・省電力(15fps)\n④ GitHubリモートキャラクターパック更新（ボーナス：コーヒー・炎・王冠・音符）＋オフラインキャッシュ\n⑤ GitHubアプリ内アップデート（確認→ダウンロード→そのままインストール）\n⑥ 中央配置では通知・カードがキャラクター中心に左右対称に展開、端の近くでは内側へ片側展開\n⑦ 縦エッジのTRANSFER・TIMERリングが正円にぴったりモーフ（完了チェックは角丸スクワークル）"
+  "sha256": "4096a9065d68ab756356dac2e79f0f0872d4d2212c4b16d1e358cd216163bd3e",
+  "releasedAt": "2026-12-23T14:40:00+09:00",
+  "notes_ko": "① 대기 중에는 검정 알약 배경 없이 캐릭터 아이콘만 화면에 단독으로 떠요 (배경 없이 아이콘만 표시, 기본 ON)\n② 아이콘 단독 크기 슬라이더 22~56dp (기본 34dp)\n③ 밝은 배경화면에서도 또렷하게 보이는 은은한 검정 그림자 (밝은 배경용 그림자, 기본 ON)\n④ 최소 44dp 투명 터치 영역 — 톡 누르면 카드가 펼쳐지고, 0.38초 길게 눌러 어디든 이동\n⑤ 아이콘 위치에서 블랙 다이나믹 아일랜드 카드가 120Hz로 솟아오르고, 끝나면 배경이 스르륵 사라지며 아이콘만 남아요\n⑥ GitHub 캐릭터 팩 v3 모노크롬 30종 (스마트폰·폴더폰·노트북·카메라·모래시계·전구·우산 등)\n⑦ 클래식 알약을 고르면 예전처럼 검정 알약 그대로",
+  "notes_en": "1) In idle, the black pill background disappears and only the character icon floats on screen (Show icon only, on by default)\n2) Icon-only size slider 22–56 dp (default 34 dp)\n3) A subtle dark drop shadow keeps the icon readable on bright wallpapers (on by default)\n4) At least a 44 dp transparent touch target — tap to pop the card, long-press 0.38 s to drag anywhere\n5) The black Dynamic Island card rises out of the icon position at 120 Hz, then the background melts away leaving just the icon\n6) GitHub character pack v3 with 30 monochrome icons (smartphone, flip phone, laptop, camera, hourglass, bulb, umbrella and more)\n7) Pick the classic pill to keep the original black pill",
+  "notes_ja": "① 待機中は黒いピルの背景が消え、キャラクターのアイコンだけが画面に単独で浮かびます（背景なしでアイコンだけ表示・初期値オン）\n② アイコン単体サイズのスライダー 22〜56dp（初期値 34dp）\n③ 明るい壁紙でも見やすい控えめな黒い影（明るい背景用の影・初期値オン）\n④ 最小 44dp の透明タッチ領域 — タップでカードが開き、0.38秒の長押しでどこへでも移動\n⑤ アイコンの位置から黒いダイナミックアイランドのカードが 120Hz で立ち上がり、終わると背景がすっと消えてアイコンだけが残ります\n⑥ GitHub キャラクターパック v3 モノクロ 30 種（スマホ・折りたたみ・ノートPC・カメラ・砂時計・電球・傘など）\n⑦ クラシックピルを選ぶと従来どおり黒いピルのまま"
 }

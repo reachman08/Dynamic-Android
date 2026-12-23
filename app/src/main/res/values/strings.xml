@@ -258,4 +258,10 @@
     <string name="update_downloaded">Download complete. Opening the installer…</string>
     <string name="update_download_failed">Download failed: %1$s</string>
     <string name="update_need_install_permission">Allow “Install unknown apps” for Dynamic Android, then tap Install again.</string>
+    <!-- v1.3.3 프레임리스 단일 아이콘 -->
+    <string name="pref_idle_frameless">Show icon only (no pill)</string>
+    <string name="pref_idle_frameless_desc">In idle, hide the black pill background and show only the character icon on screen. If you pick the classic pill, it still appears as a pill.</string>
+    <string name="pref_idle_icon_shadow">Drop shadow for bright wallpapers</string>
+    <string name="pref_idle_icon_shadow_desc">Adds a subtle dark shadow behind the icon so it stays readable on light wallpapers. Barely visible on dark backgrounds.</string>
+    <string name="slider_idle_icon_size">Icon-only size</string>
 </resources>

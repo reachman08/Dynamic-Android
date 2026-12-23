@@ -100,6 +100,10 @@ class MainActivity : Activity() {
     private lateinit var switchCharAnim: Switch
     private lateinit var switchShowIdleDot: Switch
     private lateinit var switchCharLowPower: Switch
+    private lateinit var seekIdleIconSize: SeekBar
+    private lateinit var txtValueIdleIconSize: TextView
+    private lateinit var switchIdleFrameless: Switch
+    private lateinit var switchIdleIconShadow: Switch
     private lateinit var txtRemotePackStatus: TextView
     private lateinit var btnCharUpdate: TextView
     private lateinit var txtUpdateCurrent: TextView
@@ -176,6 +180,10 @@ class MainActivity : Activity() {
         switchCharAnim = findViewById(R.id.switchCharAnim)
         switchShowIdleDot = findViewById(R.id.switchShowIdleDot)
         switchCharLowPower = findViewById(R.id.switchCharLowPower)
+        seekIdleIconSize = findViewById(R.id.seekIdleIconSize)
+        txtValueIdleIconSize = findViewById(R.id.txtValueIdleIconSize)
+        switchIdleFrameless = findViewById(R.id.switchIdleFrameless)
+        switchIdleIconShadow = findViewById(R.id.switchIdleIconShadow)
         txtRemotePackStatus = findViewById(R.id.txtRemotePackStatus)
         btnCharUpdate = findViewById(R.id.btnCharUpdate)
         txtUpdateCurrent = findViewById(R.id.txtUpdateCurrent)
@@ -274,6 +282,13 @@ class MainActivity : Activity() {
         }
         switchCharLowPower.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingUi) prefs.characterLowPower = isChecked
+        }
+        // v1.3.3: 배경 없이 아이콘만 표시 + 밝은 배경용 그림자
+        switchIdleFrameless.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.idleFramelessIcon = isChecked
+        }
+        switchIdleIconShadow.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.idleIconShadow = isChecked
         }
         btnCharUpdate.setOnClickListener { fetchRemoteCharacters() }
 
@@ -374,6 +389,14 @@ class MainActivity : Activity() {
             setter = { prefs.pillAlphaPct = it },
             format = { getString(R.string.value_percent, it) }
         )
+        // v1.3.3: 아이콘 단독 크기 (22~56dp, 기본 34dp)
+        bindSlider(
+            seekIdleIconSize, txtValueIdleIconSize,
+            IslandPrefs.MIN_IDLE_ICON_SIZE, IslandPrefs.MAX_IDLE_ICON_SIZE,
+            getter = { prefs.idleIconSizeDp },
+            setter = { prefs.idleIconSizeDp = it },
+            format = { getString(R.string.value_dp, it) }
+        )
     }
 
     private fun loadSlotWithToast(slot: Int) {
@@ -439,6 +462,9 @@ class MainActivity : Activity() {
             .coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
         seekAlpha.progress = (prefs.pillAlphaPct - IslandPrefs.MIN_ALPHA_PCT)
             .coerceIn(0, IslandPrefs.MAX_ALPHA_PCT - IslandPrefs.MIN_ALPHA_PCT)
+        txtValueIdleIconSize.text = getString(R.string.value_dp, prefs.idleIconSizeDp)
+        seekIdleIconSize.progress = (prefs.idleIconSizeDp - IslandPrefs.MIN_IDLE_ICON_SIZE)
+            .coerceIn(0, IslandPrefs.MAX_IDLE_ICON_SIZE - IslandPrefs.MIN_IDLE_ICON_SIZE)
     }
 
     // ------------------------------------------------------- v1.3.0 placement chips
@@ -643,6 +669,8 @@ class MainActivity : Activity() {
         switchCharAnim.isChecked = prefs.characterAnim
         switchShowIdleDot.isChecked = prefs.showIdleDot
         switchCharLowPower.isChecked = prefs.characterLowPower
+        switchIdleFrameless.isChecked = prefs.idleFramelessIcon
+        switchIdleIconShadow.isChecked = prefs.idleIconShadow
         updatingUi = false
 
         updateValueLabels()
@@ -812,6 +840,8 @@ class MainActivity : Activity() {
         switchCharAnim.isChecked = prefs.characterAnim
         switchShowIdleDot.isChecked = prefs.showIdleDot
         switchCharLowPower.isChecked = prefs.characterLowPower
+        switchIdleFrameless.isChecked = prefs.idleFramelessIcon
+        switchIdleIconShadow.isChecked = prefs.idleIconShadow
         updatingUi = false
         val rp = remotePack
         txtRemotePackStatus.text = if (rp != null) {

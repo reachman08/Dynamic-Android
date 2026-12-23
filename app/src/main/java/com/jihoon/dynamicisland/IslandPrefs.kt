@@ -150,6 +150,23 @@ class IslandPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_CHAR_LOW_POWER, false)
         set(value) = prefs.edit().putBoolean(KEY_CHAR_LOW_POWER, value).apply()
 
+    // ---------------------------------------------------------------- v1.3.3 배경 없는 단일 아이콘
+
+    /** v1.3.3: 대기(IDLE) 상태에서 알약 배경 없이 캐릭터 아이콘만 단독으로 표시 (기본 ON). PILL 선택 시에는 클래식 알약 유지. */
+    var idleFramelessIcon: Boolean
+        get() = prefs.getBoolean(KEY_IDLE_FRAMELESS, true)
+        set(value) = prefs.edit().putBoolean(KEY_IDLE_FRAMELESS, value).apply()
+
+    /** v1.3.3: 아이콘 단독 크기 dp (22~56, 기본 34) */
+    var idleIconSizeDp: Int
+        get() = prefs.getInt(KEY_IDLE_ICON_SIZE, DEFAULT_IDLE_ICON_SIZE).coerceIn(MIN_IDLE_ICON_SIZE, MAX_IDLE_ICON_SIZE)
+        set(value) = prefs.edit().putInt(KEY_IDLE_ICON_SIZE, value.coerceIn(MIN_IDLE_ICON_SIZE, MAX_IDLE_ICON_SIZE)).apply()
+
+    /** v1.3.3: 밝은 배경화면에서도 아이콘이 묻히지 않게 은은한 검정 드롭 섀도우/헤일로 표시 (기본 ON) */
+    var idleIconShadow: Boolean
+        get() = prefs.getBoolean(KEY_IDLE_ICON_SHADOW, true)
+        set(value) = prefs.edit().putBoolean(KEY_IDLE_ICON_SHADOW, value).apply()
+
     // ---------------------------------------------------------------- v1.3.1 내 프리셋 슬롯 1·2
 
     private fun slotPrefix(slot: Int): String = "slot${slot.coerceIn(1, 2)}_"
@@ -176,6 +193,9 @@ class IslandPrefs(context: Context) {
             .putInt(p + "offset_y", offsetYDp)
             .putString(p + "idle_character", idleCharacter)
             .putString(p + "char_accent", characterAccentHex)
+            .putBoolean(p + "frameless", idleFramelessIcon)
+            .putInt(p + "icon_size", idleIconSizeDp)
+            .putBoolean(p + "icon_shadow", idleIconShadow)
             .apply()
     }
 
@@ -199,6 +219,9 @@ class IslandPrefs(context: Context) {
             .putInt(KEY_OFFSET_Y, prefs.getInt(p + "offset_y", offsetYDp).coerceIn(MIN_OFFSET_Y, MAX_OFFSET_Y))
             .putString(KEY_IDLE_CHARACTER, prefs.getString(p + "idle_character", idleCharacter) ?: idleCharacter)
             .putString(KEY_CHAR_ACCENT, prefs.getString(p + "char_accent", characterAccentHex) ?: characterAccentHex)
+            .putBoolean(KEY_IDLE_FRAMELESS, prefs.getBoolean(p + "frameless", idleFramelessIcon))
+            .putInt(KEY_IDLE_ICON_SIZE, prefs.getInt(p + "icon_size", idleIconSizeDp).coerceIn(MIN_IDLE_ICON_SIZE, MAX_IDLE_ICON_SIZE))
+            .putBoolean(KEY_IDLE_ICON_SHADOW, prefs.getBoolean(p + "icon_shadow", idleIconShadow))
             .apply()
         return true
     }
@@ -314,6 +337,13 @@ class IslandPrefs(context: Context) {
         private const val KEY_CHAR_ANIM = "character_anim"
         private const val KEY_CHAR_SPEED = "character_speed"
         private const val KEY_CHAR_LOW_POWER = "character_low_power"
+        // v1.3.3
+        private const val KEY_IDLE_FRAMELESS = "idle_frameless_icon"
+        private const val KEY_IDLE_ICON_SIZE = "idle_icon_size_dp"
+        private const val KEY_IDLE_ICON_SHADOW = "idle_icon_shadow"
+        const val DEFAULT_IDLE_ICON_SIZE = 34
+        const val MIN_IDLE_ICON_SIZE = 22
+        const val MAX_IDLE_ICON_SIZE = 56
         const val DEFAULT_IDLE_CHARACTER = "PILL"
         const val DEFAULT_CHAR_ACCENT = "#FFFFFF"
 
