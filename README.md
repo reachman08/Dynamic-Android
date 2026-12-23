@@ -2,11 +2,30 @@
 
 안드로이드 폰 화면에 **다이나믹 아일랜드 스타일 알약**을 띄워, 음악·알림·충전·통화·전송·타이머 같은 상태를 보여 주는 앱입니다.
 **카메라 펀치홀 고정을 탈피해 화면 어디든 자유롭게 배치**할 수 있고, **영상 시청 중에는 자동으로 숨겨** 시야를 가리지 않습니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.8** / versionCode 13)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.9** / versionCode 14)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
-- 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 모든 문자열 키 100% 동기화
+- 다국어: APK 내장 8개 언어 — 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`), Filipino(`values-fil`), မြန်မာ(`values-my`), Tiếng Việt(`values-vi`), Русский(`values-ru`), Español(`values-es`) + 시스템 자동. 모든 문자열 키(324개) 100% 동기화. GitHub 원격 언어 팩(`releases/languages.json`)으로 중국어(`zh`) 등 언어 추가·번역 갱신 가능
+
+---
+
+## v1.3.9 주요 변경 — 🎵 음악 플레이어 슬림 조절 + 🌐 인앱 언어 선택 + GitHub 원격 언어 팩 + 진행률 게이지 단일 링
+
+사용자 요청(2026-12-23): "음악 플레이어는 다른 알림창과 사이즈가 같지 않고 더 두꺼워 다른 알림창 처럼 사이즈 컨트롤 가능하게 만들어" · "설정 언어도 넣어" · "언어 추가는 github에서 업데이트로 할 수 있게 해줘" · "초록색이 이중이다"
+(3자 의논: Noah · Gemini · GroqCloud, `handoffs/🎵-dynamic-android-v1-3-9-음악플레이어-슬림조절/discussion.md`)
+
+- **음악 플레이어 카드가 알림창과 같은 크기·모양**: `MEDIA_EXPANDED`·`DEMO_EXPANDED`의 높이(`notif_card_height_dp` 52~112, 기본 80)·폭(`notif_card_width_pct` 68~96%, 기본 92%)·모서리(`corner_radius_pct`, 말풍선 포함)·테두리(`pill_border_width_dp` 1:1)를 확장 알림창과 완전히 동일하게 연동. **초슬림(58) / 기본(80) / 큼직(98)** 프리셋을 누르면 음악 카드도 같은 높이·폭·테두리로 변합니다.
+- **반응형 내부 레이아웃 (잘림·겹침 0)** — 순수 Kotlin `MediaCardBook`:
+  - **높이 ≤86dp (초슬림 58 · 기본 80 → 1줄 가로 미니 플레이어)**: `[앨범아트] 제목·아티스트(가변폭, ellipsize) [⏮] [⏸] [⏭]`. 버튼 터치 영역 36~40dp 정사각, 패딩·아트·아이콘 자동 축소, 진행바 숨김.
+  - **높이 > 86dp (큼직 98~112 → 2줄 카드)**: 위 줄 아트+제목/아티스트(+진행바) / 아래 줄 ⏮ ⏸ ⏭ 유지, 높이에 맞춰 패딩·간격 정돈. 공간이 부족하면 글자 sp만 이진 탐색으로 축소(0.6~1.0배), 배율 0.75 미만이면 진행바 먼저 숨김.
+  - 좁은 폭(<260dp)은 아트·버튼·패딩을 자동 축소해 가로 넘침 방지.
+- **설정 ⑧ '음악 미리보기' 버튼**: 슬라이더/프리셋으로 바꾼 설정 그대로 샘플 음악 카드를 4.5초 미리보기(다시 누르면 시간 리셋, 카드 탭 시 즉시 접힘).
+- **🌐 인앱 언어 선택 (설정 맨 위 카드)**: 드롭다운 버튼 `🌐 언어: 한국어 ▾` → 10개(시스템 자동 + 내장 8개 언어 + 원격 팩 언어) 선택 다이얼로그. `app_language` 저장 즉시 Activity 재생성 + 실행 중 서비스 재시작으로 오버레이 문자열·알림 채널·미리보기 문구까지 반영(AppCompat 없이 `attachBaseContext` 로케일 래핑). 변경 시 서비스 재시작으로 포그라운드 알림·채널 이름 갱신.
+- **GitHub 원격 언어 팩 (`RemoteLanguageManager.kt` + `releases/languages.json` v1)**: `언어 목록 업데이트` 버튼으로 `raw.githubusercontent.com/reachman08/Dynamic-Android/main/releases/languages.json`을 받아 `filesDir/languages.json`에 캐시. 팩에 선택 언어 코드가 있으면 원격 번역을, 없으면 내장 `strings.xml`을 폴백으로 사용. **APK 내장에는 중국어(zh)가 없지만 GitHub 원격 팩에는 zh(中文)가 포함**되어 버튼 한 번으로 중국어를 선택·사용할 수 있습니다. 새 언어는 JSON에 `{code,name,version,strings}` 항목을 추가하기만 하면 됩니다.
+- **진행률 게이지 단일 초록 링**: `IslandMorphLayout`에서 `ringProgress >= 0`(진행률 표시 중)일 때 외곽 `strokePaint` 테두리를 겹쳐 그리지 않고, 같은 프레임 경로 1개 위에 어두운 얇은 트랙(`#33FFFFFF`) + 선명한 진행률 아크(`ringColor`) 한 줄만 그립니다(이중 초록 테두리 제거).
+- **JVM 단위 테스트 102개**: 기존 79개 + `MediaCardBookTest` 17개(≤86dp 1줄/>86dp 2줄 경계, 52/58/80/98/112dp + fontScale 1.0/1.3/1.6 잘림 없음, 알림창과 높이·폭·모서리·테두리 1:1, 프리셋 매핑, narrow 폭, 진행바 규칙) + `AppLocaleBookTest` 6개(내장 9태그=system+8개 언어, zh는 내장 아님·원격 코드로 유지, 태그 정규화, Locale 매핑).
+- **문자열** en/ko/ja/fil/my/vi/ru/es 8개 로케일 324키 100% 동기화(원격 팩 `releases/languages.json`은 ko/en/ja/fil/my/vi/ru/es/zh 9개 언어 324키). 기존 기능(v1.3.8 Auto-Peek, v1.3.7 알림창 슬라이더, v1.3.6 모양·애니메이션, 캐릭터팩 v3, 인앱 업데이트 등)은 그대로입니다. `releases/characters.json` v3 무변경.
 
 ---
 
@@ -269,6 +288,9 @@ android-dynamic-island/
       │  ├─ BatteryCardView.kt          # v1.3.1: 배터리 터치 확장 카드 (가로 10칸 + % + 상태)
 │  ├─ IslandCharacters.kt         # v1.3.2: 내장 16종 Canvas 캐릭터·8색 팔레트·SVG path 파서·미리보기 뷰
 │  ├─ RemoteCharacterManager.kt   # v1.3.2: GitHub characters.json 원격 캐릭터 팩·캐시
+│  ├─ RemoteLanguageManager.kt    # v1.3.9: GitHub languages.json 원격 언어 팩·캐시·tr() 폴백
+│  ├─ AppLocalePolicy.kt / AppLocale.kt # v1.3.9: 인앱 언어 정책(system+8개 언어)·attachBaseContext 래핑
+│  ├─ MediaCardPolicy.kt          # v1.3.9: 음악 카드 1줄/2줄 반응형 메트릭(MediaCardBook)
 │  ├─ AppUpdateManager.kt         # v1.3.2: GitHub update.json 인앱 업데이트·APK 다운로드·SHA-256
 │  ├─ UpdateFileProvider.kt       # v1.3.2: 외부 라이브러리 없는 최소 FileProvider (cacheDir/apk/)
       │  ├─ IslandModels.kt             # MediaInfo, NotifInfo, IslandColors, NotifBrand
@@ -279,7 +301,8 @@ android-dynamic-island/
          ├─ xml/file_paths.xml          # v1.3.2: 업데이트 APK 노출 경로
          ├─ values/strings.xml          # 영어(기본)
          ├─ values-ko/strings.xml       # 한국어
-         └─ values-ja/strings.xml       # 일본어
+         ├─ values-ja/strings.xml       # 일본어
+         ├─ values-fil|my|vi|ru|es/strings.xml # v1.3.9: Filipino·버마어·베트남어·러시아어·스페인어
 ```
 
 ## 빌드 방법

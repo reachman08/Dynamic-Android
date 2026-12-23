@@ -155,7 +155,7 @@
                 android:visibility="gone" />
         </LinearLayout>
 
-        <!-- 펼친 미디어 카드 -->
+        <!-- 펼친 미디어 카드 (v1.3.9: 높이 ≤86dp 1줄 가로 바 / >86dp 2줄 카드 — DynamicIslandService.applyMediaCardMetrics 가 반응형 적용) -->
         <LinearLayout
             android:id="@+id/mediaExpanded"
             android:layout_width="match_parent"
@@ -165,6 +165,7 @@
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/mediaRow"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1"
@@ -179,6 +180,7 @@
                     android:contentDescription="@null" />
 
                 <LinearLayout
+                    android:id="@+id/mediaTextColumn"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -189,6 +191,7 @@
                         android:id="@+id/mediaTitle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:includeFontPadding="false"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:textColor="#FFFFFF"
@@ -200,6 +203,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
+                        android:includeFontPadding="false"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:textColor="#B8C0D4"
@@ -218,6 +222,7 @@
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/mediaControls"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
                 android:layout_marginTop="6dp"

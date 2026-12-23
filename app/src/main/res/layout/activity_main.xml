@@ -51,6 +51,44 @@
             android:layout_marginTop="16dp"
             android:text="@string/btn_start" />
 
+        <!-- ★ v1.3.9: 🌐 언어 선택 (시스템 자동 + 한국어·English·日本語·Filipino·မြန်မာ·Tiếng Việt·Русский·Español) -->
+        <LinearLayout style="@style/Card">
+
+            <TextView
+                style="@style/CardTitle"
+                android:text="@string/section_language" />
+
+            <TextView
+                style="@style/CardHint"
+                android:layout_marginTop="4dp"
+                android:text="@string/language_hint" />
+
+            <TextView
+                android:id="@+id/btnLanguage"
+                style="@style/SecondaryButton"
+                android:layout_marginTop="10dp"
+                android:text="@string/section_language" />
+
+            <TextView
+                android:id="@+id/txtLanguagePackStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/btnLanguageUpdate"
+                style="@style/SecondaryButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginTop="8dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textSize="13sp"
+                android:text="@string/btn_language_update" />
+        </LinearLayout>
+
         <!-- ★ v1.3.2: 앱 업데이트 (GitHub 릴리스) -->
         <LinearLayout style="@style/Card">
 
@@ -1409,6 +1447,18 @@
             <SeekBar
                 android:id="@+id/seekNotifWidth"
                 style="@style/AppSlider" />
+
+            <!-- ★ v1.3.9: 음악 플레이어 카드도 알림창과 같은 크기·모양으로 1탭 비교 -->
+            <TextView
+                android:id="@+id/btnMusicPreview"
+                style="@style/SecondaryButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginTop="10dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:textSize="13sp"
+                android:text="@string/btn_music_preview" />
 
             <!-- ★ v1.3.6: 모양 프리셋 · 모서리 둥글기 · 테두리 두께 · 확장 애니메이션 -->
             <TextView

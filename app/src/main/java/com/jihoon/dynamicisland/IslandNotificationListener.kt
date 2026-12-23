@@ -3,6 +3,7 @@ package com.jihoon.dynamicisland
 import android.app.Notification
 import android.app.Person
 import android.content.ComponentName
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadata
@@ -26,6 +27,18 @@ import java.util.Collections
  * 다이나믹 아일랜드(DynamicIslandService)로 전달합니다.
  */
 class IslandNotificationListener : NotificationListenerService() {
+
+    // v1.3.9: 인앱 언어 선택 — 리스너가 만드는 자리표시자·앱 이름 문자열에도 적용
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(AppLocale.wrap(base))
+    }
+
+    /** 언어 변경 후에도 이미 떠 있는 리스너가 최신 설정 언어로 문자열을 읽도록 합니다. */
+    private fun locString(resId: Int): String = try {
+        RemoteLanguageManager.tr(this, resId)
+    } catch (_: Exception) {
+        getString(resId)
+    }
 
     companion object {
         private const val TAG = "IslandNotifListener"
@@ -868,9 +881,9 @@ class IslandNotificationListener : NotificationListenerService() {
         var body = rawBody ?: ""
         if (body.isEmpty()) {
             body = when {
-                isLine -> getString(R.string.notif_line_media_placeholder)
-                isKakao -> getString(R.string.notif_kakao_media_placeholder)
-                else -> getString(R.string.notif_generic_placeholder)
+                isLine -> locString(R.string.notif_line_media_placeholder)
+                isKakao -> locString(R.string.notif_kakao_media_placeholder)
+                else -> locString(R.string.notif_generic_placeholder)
             }
         }
 
@@ -916,24 +929,24 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     private fun appLabelFor(pkg: String, category: String?, brand: NotifBrand?): String = when {
-        pkg in LINE_PACKAGES -> getString(R.string.app_name_line)
-        pkg in KAKAO_PACKAGES -> getString(R.string.app_name_kakao)
-        pkg in INSTAGRAM_PACKAGES -> getString(R.string.app_name_instagram)
-        pkg == "com.google.android.gm" -> getString(R.string.app_name_gmail)
-        pkg == "com.microsoft.office.outlook" -> getString(R.string.app_name_outlook)
-        pkg == "com.nhn.android.mail" -> getString(R.string.app_name_naver_mail)
-        pkg == "com.yahoo.mobile.client.android.mail" -> getString(R.string.app_name_yahoo_mail)
-        pkg in SMS_PACKAGES -> getString(R.string.app_name_sms)
-        pkg in EMAIL_PACKAGES -> getString(R.string.app_name_email)
-        brand != null -> getString(brand.labelRes)
-        category == Notification.CATEGORY_EMAIL -> getString(R.string.app_name_email)
+        pkg in LINE_PACKAGES -> locString(R.string.app_name_line)
+        pkg in KAKAO_PACKAGES -> locString(R.string.app_name_kakao)
+        pkg in INSTAGRAM_PACKAGES -> locString(R.string.app_name_instagram)
+        pkg == "com.google.android.gm" -> locString(R.string.app_name_gmail)
+        pkg == "com.microsoft.office.outlook" -> locString(R.string.app_name_outlook)
+        pkg == "com.nhn.android.mail" -> locString(R.string.app_name_naver_mail)
+        pkg == "com.yahoo.mobile.client.android.mail" -> locString(R.string.app_name_yahoo_mail)
+        pkg in SMS_PACKAGES -> locString(R.string.app_name_sms)
+        pkg in EMAIL_PACKAGES -> locString(R.string.app_name_email)
+        brand != null -> locString(brand.labelRes)
+        category == Notification.CATEGORY_EMAIL -> locString(R.string.app_name_email)
         else -> getAppLabel(pkg)
     }
 
     private fun getAppLabel(pkg: String): String {
         if (pkg.isEmpty()) return ""
-        if (pkg in LINE_PACKAGES) return getString(R.string.app_name_line)
-        if (pkg in KAKAO_PACKAGES) return getString(R.string.app_name_kakao)
+        if (pkg in LINE_PACKAGES) return locString(R.string.app_name_line)
+        if (pkg in KAKAO_PACKAGES) return locString(R.string.app_name_kakao)
         return try {
             val ai = packageManager.getApplicationInfo(pkg, 0)
             packageManager.getApplicationLabel(ai).toString()

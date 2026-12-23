@@ -170,7 +170,7 @@
     <string name="video_diag_placeholder">Detected: —</string>
     <!-- v1.3.6: shape, border width, expand animation -->
     <string name="notif_size_group_label">Notification card thickness · size</string>
-    <string name="notif_size_group_hint">Tap a preset, or drag a slider — a sample KakaoTalk notification pops up so you can see the change while you adjust. Ultra slim hides the app badge and time and shows one line.</string>
+    <string name="notif_size_group_hint">Tap a preset, or drag a slider — a sample KakaoTalk notification pops up so you can see the change while you adjust. Ultra slim hides the app badge and time and shows one line. The music player card uses the same size — tap Music preview to check it.</string>
     <string name="notif_preset_slim">Ultra slim</string>
     <string name="notif_preset_default">Basic</string>
     <string name="notif_preset_large">Large</string>
@@ -333,4 +333,27 @@
     <string name="auto_peek_usage_granted">Usage access: granted — app switch detection is active.</string>
     <string name="auto_peek_usage_needed">Usage access: needed · tap to allow</string>
     <string name="auto_peek_wake_zone_cd">Wake Dynamic Island</string>
+
+    <!-- v1.3.9: in-app language picker (system auto + 8 languages) · music preview -->
+    <string name="section_language">🌐 Language</string>
+    <string name="language_hint">Choose the language for the app and the pill overlay. “System auto” follows your phone\'s language.</string>
+    <string name="language_button">🌐 Language: %1$s ▾</string>
+    <string name="language_dialog_title">Choose language</string>
+    <string name="lang_system">System auto</string>
+    <string name="lang_ko">한국어</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_fil">Filipino</string>
+    <string name="lang_my">မြန်မာ</string>
+    <string name="lang_vi">Tiếng Việt</string>
+    <string name="lang_ru">Русский</string>
+    <string name="lang_es">Español</string>
+    <string name="btn_music_preview">Music preview</string>
+    <string name="btn_language_update">Update language list</string>
+    <string name="language_pack_status">Language pack: v%1$d · %2$d languages</string>
+    <string name="language_pack_none">No remote language pack yet · %1$d built-in languages</string>
+    <string name="language_pack_updating">Checking GitHub for languages…</string>
+    <string name="language_pack_latest">Language list is up to date (v%1$d · %2$d languages)</string>
+    <string name="language_pack_updated">Language pack v%1$d updated · %2$d languages</string>
+    <string name="language_pack_failed">Could not update languages: %1$s</string>
 </resources>

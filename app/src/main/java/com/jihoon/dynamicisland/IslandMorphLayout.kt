@@ -590,52 +590,63 @@ class IslandMorphLayout @JvmOverloads constructor(
             }
         }
 
-        // 4) (v1.3.1) 진행률 링/보더 — 왜곡 없는 두 가지 방식
-        //    · 세로로 긴 엣지 패널(h > w*1.25): min(w,h) 지름의 정사각형 정원 링을 중앙에 그림
-        //    · 그 외(가로 알약·정사각 스쿼클): 둥근 사각형 Path 를 PathMeasure.getSegment 로
-        //      progress 비율만큼 잘라 외곽을 따라 도는 border progress
-        //    (v1.3.0 처럼 비정사각형 RectF 에 drawRoundRect 스윅을 얹어 세로로 늘어나던 버그 수정)
-        if (ringProgress >= 0f && w > 6f && h > 6f) {
-            val minDim = min(w, h)
-            val sw = ringStrokePx.coerceAtMost(minDim * 0.14f).coerceAtLeast(context.dpF(1.5f))
-            val pad = min(context.dpF(2.2f), minDim * 0.09f)
-            val inset = sw / 2f + pad
+        // 4) (v1.3.1 / v1.3.9) 진행률 게이지 — 왜곡 없는 두 가지 방식
+        //    · 세로로 긴 엣지 패널(h > w*1.25): min(w,h) 지름의 정사각 정원 링
+        //    · 그 외(가로 알약·정사각 스쿼클·말풍선): 프레임 경계 Path 1개를 PathMeasure.getSegment 로 progress 비율만큼
+        //    v1.3.9: 진행률이 표시 중이면 외곽 strokePaint 테두리를 겹쳐 그리지 않고(이중 초록 선 0),
+        //            같은 프레임 경로 1개 위에 어두운 얇은 트랙 + 선명한 진행률 아크 한 줄만 그립니다.
+        val minDim = min(w, h)
+        val gaugeShown = ringProgress >= 0f && w > 6f && h > 6f
+        val ringSw = ringStrokePx.coerceAtMost(minDim * 0.14f).coerceAtLeast(context.dpF(1.5f))
+        if (gaugeShown) {
             val progress = ringProgress.coerceIn(0f, 1f)
             if (h > w * 1.25f) {
+                val pad = min(context.dpF(2.2f), minDim * 0.09f)
+                val inset = ringSw / 2f + pad
                 val d = (minDim - inset * 2f).coerceAtLeast(4f)
                 val ccx = left + w / 2f
                 val ccy = top + h / 2f
                 ringRect.set(ccx - d / 2f, ccy - d / 2f, ccx + d / 2f, ccy + d / 2f)
-                ringPaint.strokeWidth = sw
-                ringPaint.color = withAlpha(ringColor, 0.24f * frameA)
+                ringPaint.strokeWidth = ringSw
+                ringPaint.color = withAlpha(GAUGE_TRACK_COLOR, frameA)
                 canvas.drawArc(ringRect, -90f, 360f, false, ringPaint)
                 if (progress > 0.001f) {
                     ringPaint.color = withAlpha(ringColor, frameA)
                     canvas.drawArc(ringRect, -90f, 360f * progress, false, ringPaint)
                 }
-            } else if (w > inset * 2f + 2f && h > inset * 2f + 2f) {
-                ringRect.set(left + inset, top + inset, left + w - inset, top + h - inset)
-                val rr = (r - inset).coerceAtLeast(0f)
-                buildBorderPath(ringPath, ringRect, rr)
+            } else {
+                val inset = ringSw / 2f
+                if (bubble) {
+                    // 말풍선: 배경과 같은 닫힌 경로를 그대로 게이지 경로로 사용
+                    ringPath.set(speechPath)
+                } else if (w > inset * 2f + 2f && h > inset * 2f + 2f) {
+                    ringRect.set(left + inset, top + inset, left + w - inset, top + h - inset)
+                    val rr = (r - inset).coerceAtLeast(0f)
+                    buildBorderPath(ringPath, ringRect, rr)
+                } else {
+                    ringPath.reset()
+                }
                 ringMeasure.setPath(ringPath, false)
                 val len = ringMeasure.length
                 if (len > 0.5f) {
-                    ringPaint.strokeWidth = sw
-                    ringPaint.color = withAlpha(ringColor, 0.24f * frameA)
+                    ringPaint.strokeWidth = ringSw
+                    ringPaint.color = withAlpha(GAUGE_TRACK_COLOR, frameA)
                     canvas.drawPath(ringPath, ringPaint)
-                    ringPaint.color = withAlpha(ringColor, frameA)
-                    ringSegPath.reset()
-                    val stop = len * progress
-                    if (stop > 0.1f && ringMeasure.getSegment(0f, stop, ringSegPath, true)) {
-                        canvas.drawPath(ringSegPath, ringPaint)
+                    if (progress > 0.001f) {
+                        ringPaint.color = withAlpha(ringColor, frameA)
+                        ringSegPath.reset()
+                        val stop = len * progress
+                        if (stop > 0.1f && ringMeasure.getSegment(0f, stop, ringSegPath, true)) {
+                            canvas.drawPath(ringSegPath, ringPaint)
+                        }
                     }
                 }
             }
         }
 
-        // 5) 얇은 테두리 (알림이면 앱 강조색 1.8배, 평소에는 사용자 지정 두께)
+        // 5) 얇은 테두리 — 진행률 게이지가 표시 중이면 외곽 테두리를 겹쳐 그리지 않습니다(이중 선 0).
         val sw = strokeWidthPx
-        if (sw > 0f && Color.alpha(strokeColor) != 0 && w > sw && h > sw) {
+        if (!gaugeShown && sw > 0f && Color.alpha(strokeColor) != 0 && w > sw && h > sw) {
             strokePaint.color = scaleAlpha(strokeColor, frameA)
             strokePaint.strokeWidth = sw
             if (bubble) {
@@ -785,6 +796,8 @@ class IslandMorphLayout @JvmOverloads constructor(
 
     companion object {
         const val DEFAULT_STROKE_COLOR = 0x26FFFFFF
+        /** v1.3.9: 진행률 게이지 트랙 — 어두운 얇은 트랙(20% 흰색, 100% 알파) */
+        const val GAUGE_TRACK_COLOR = 0x33FFFFFF
         private const val TWO_PI = 6.2831855f
     }
 }

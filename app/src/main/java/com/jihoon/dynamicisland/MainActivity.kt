@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -40,6 +41,14 @@ import android.widget.Toast
  * ③ 즉시 테스트 버튼(카톡/LINE 알림 테스트, 충전 테스트, 펼치기 테스트)
  */
 class MainActivity : Activity() {
+
+    // v1.3.9: 인앱 언어 선택 — 화면을 만들기 전에 저장된 언어로 리소스를 감쌉니다.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
+
+    /** v1.3.9: 원격 언어 팩(선택 언어가 있으면) → 내장 strings.xml 리소스 순으로 문자열 조회 */
+    private fun tr(resId: Int, vararg args: Any): String = RemoteLanguageManager.tr(this, resId, *args)
 
     companion object {
         private const val REQ_POST_NOTIFICATIONS = 1001
@@ -127,6 +136,12 @@ class MainActivity : Activity() {
     private lateinit var seekBorderWidth: SeekBar
     private lateinit var txtValueBorderWidth: TextView
     private lateinit var btnExpandAnimPreview: TextView
+    // v1.3.9: 인앱 언어 선택 · 음악 미리보기
+    private lateinit var btnLanguage: TextView
+    private lateinit var txtLanguagePackStatus: TextView
+    private lateinit var btnLanguageUpdate: TextView
+    private lateinit var btnMusicPreview: TextView
+    private var langPackBusy = false
     private val shapeChips = ArrayList<TextView>()
     private val expandAnimChips = ArrayList<TextView>()
     private val shapeStyles = listOf(
@@ -225,7 +240,11 @@ class MainActivity : Activity() {
         seekBorderWidth = findViewById(R.id.seekBorderWidth)
         txtValueBorderWidth = findViewById(R.id.txtValueBorderWidth)
         btnExpandAnimPreview = findViewById(R.id.btnExpandAnimPreview)
-        // v1.3.7: 알림창 두께·크기
+        // v1.3.9: 인앱 언어 선택 · 음악 미리보기
+        btnLanguage = findViewById(R.id.btnLanguage)
+        txtLanguagePackStatus = findViewById(R.id.txtLanguagePackStatus)
+        btnLanguageUpdate = findViewById(R.id.btnLanguageUpdate)
+        btnMusicPreview = findViewById(R.id.btnMusicPreview)        // v1.3.7: 알림창 두께·크기
         notifPresetRow = findViewById(R.id.notifPresetRow)
         seekNotifHeight = findViewById(R.id.seekNotifHeight)
         txtValueNotifHeight = findViewById(R.id.txtValueNotifHeight)
@@ -294,6 +313,10 @@ class MainActivity : Activity() {
         btnExpandAnimPreview.setOnClickListener {
             sendTest(DynamicIslandService.ACTION_TEST_EXPAND_ANIM)
         }
+        // v1.3.9: 언어 선택 다이얼로그 · 원격 언어 목록 업데이트 · 음악 카드 미리보기
+        btnLanguage.setOnClickListener { showLanguageDialog() }
+        btnLanguageUpdate.setOnClickListener { updateLanguagePack() }
+        btnMusicPreview.setOnClickListener { sendTest(DynamicIslandService.ACTION_TEST_MEDIA_PREVIEW) }
 
         switchHideWhenIdle.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingUi) prefs.hideWhenIdle = isChecked
@@ -357,18 +380,18 @@ class MainActivity : Activity() {
         switchBorderGlow.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingUi) prefs.borderGlow = isChecked
         }
-        btnSlot1Save.text = getString(R.string.btn_slot_save, 1)
-        btnSlot1Load.text = getString(R.string.btn_slot_load, 1)
-        btnSlot2Save.text = getString(R.string.btn_slot_save, 2)
-        btnSlot2Load.text = getString(R.string.btn_slot_load, 2)
+        btnSlot1Save.text = tr(R.string.btn_slot_save, 1)
+        btnSlot1Load.text = tr(R.string.btn_slot_load, 1)
+        btnSlot2Save.text = tr(R.string.btn_slot_save, 2)
+        btnSlot2Load.text = tr(R.string.btn_slot_load, 2)
         btnSlot1Save.setOnClickListener {
             prefs.saveSlot(1)
-            Toast.makeText(this, getString(R.string.toast_slot_saved, 1), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr(R.string.toast_slot_saved, 1), Toast.LENGTH_SHORT).show()
             refreshUi()
         }
         btnSlot2Save.setOnClickListener {
             prefs.saveSlot(2)
-            Toast.makeText(this, getString(R.string.toast_slot_saved, 2), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, tr(R.string.toast_slot_saved, 2), Toast.LENGTH_SHORT).show()
             refreshUi()
         }
         btnSlot1Load.setOnClickListener { loadSlotWithToast(1) }
@@ -418,6 +441,8 @@ class MainActivity : Activity() {
         remotePack = RemoteCharacterManager.loadCached(this)
         buildCharacterUi()
         refreshUpdateUi()
+        // v1.3.9: 원격 언어 팩이 선택된 언어를 덮어쓰는 경우 정적 XML 텍스트도 반영
+        RemoteLanguageManager.applyToViews(this, findViewById(android.R.id.content))
     }
 
     override fun onResume() {
@@ -466,7 +491,7 @@ class MainActivity : Activity() {
         txtVideoDiag.text = if (svc != null) {
             svc.detectionStatusText()
         } else {
-            getString(R.string.video_diag_service_off)
+            tr(R.string.video_diag_service_off)
         }
     }
 
@@ -481,7 +506,7 @@ class MainActivity : Activity() {
                 prefs.posXRatio = it / 100f
                 if (prefs.placement == IslandPrefs.PLACEMENT_CAMERA) prefs.placement = IslandPrefs.PLACEMENT_FREE
             },
-            format = { getString(R.string.value_percent, it) }
+            format = { tr(R.string.value_percent, it) }
         )
         bindSlider(
             seekY, txtValueY,
@@ -491,42 +516,42 @@ class MainActivity : Activity() {
                 prefs.posYRatio = it / 100f
                 if (prefs.placement == IslandPrefs.PLACEMENT_CAMERA) prefs.placement = IslandPrefs.PLACEMENT_FREE
             },
-            format = { getString(R.string.value_percent, it) }
+            format = { tr(R.string.value_percent, it) }
         )
         bindSlider(
             seekScale, txtValueScale,
             IslandPrefs.MIN_PILL_SCALE, IslandPrefs.MAX_PILL_SCALE,
             getter = { prefs.pillScalePct },
             setter = { prefs.pillScalePct = it },
-            format = { getString(R.string.value_percent, it) }
+            format = { tr(R.string.value_percent, it) }
         )
         bindSlider(
             seekThickness, txtValueThickness,
             IslandPrefs.MIN_PILL_HEIGHT, IslandPrefs.MAX_PILL_HEIGHT,
             getter = { prefs.pillHeightDp },
             setter = { prefs.pillHeightDp = it },
-            format = { getString(R.string.value_dp, it) }
+            format = { tr(R.string.value_dp, it) }
         )
         bindSlider(
             seekEdgeWidth, txtValueEdgeWidth,
             IslandPrefs.MIN_EDGE_WIDTH, IslandPrefs.MAX_EDGE_WIDTH,
             getter = { prefs.edgeWidthDp },
             setter = { prefs.edgeWidthDp = it },
-            format = { getString(R.string.value_dp, it) }
+            format = { tr(R.string.value_dp, it) }
         )
         bindSlider(
             seekEdgeLength, txtValueEdgeLength,
             IslandPrefs.MIN_EDGE_LENGTH, IslandPrefs.MAX_EDGE_LENGTH,
             getter = { prefs.edgeLengthDp },
             setter = { prefs.edgeLengthDp = it },
-            format = { getString(R.string.value_dp, it) }
+            format = { tr(R.string.value_dp, it) }
         )
         bindSlider(
             seekEdgeMargin, txtValueEdgeMargin,
             IslandPrefs.MIN_EDGE_MARGIN, IslandPrefs.MAX_EDGE_MARGIN,
             getter = { prefs.edgeMarginDp },
             setter = { prefs.edgeMarginDp = it },
-            format = { getString(R.string.value_dp, it) }
+            format = { tr(R.string.value_dp, it) }
         )
         bindSlider(
             seekCorner, txtValueCorner,
@@ -537,14 +562,14 @@ class MainActivity : Activity() {
                 // v1.3.6: 카드 ⑧ 모서리 슬라이더·모양 프리셋 칩과 공통 연동
                 syncCornerUi(it)
             },
-            format = { getString(R.string.value_percent, it) }
+            format = { tr(R.string.value_percent, it) }
         )
         bindSlider(
             seekAlpha, txtValueAlpha,
             IslandPrefs.MIN_ALPHA_PCT, IslandPrefs.MAX_ALPHA_PCT,
             getter = { prefs.pillAlphaPct },
             setter = { prefs.pillAlphaPct = it },
-            format = { getString(R.string.value_percent, it) }
+            format = { tr(R.string.value_percent, it) }
         )
         // v1.3.3: 아이콘 단독 크기 (22~56dp, 기본 34dp)
         bindSlider(
@@ -552,7 +577,7 @@ class MainActivity : Activity() {
             IslandPrefs.MIN_IDLE_ICON_SIZE, IslandPrefs.MAX_IDLE_ICON_SIZE,
             getter = { prefs.idleIconSizeDp },
             setter = { prefs.idleIconSizeDp = it },
-            format = { getString(R.string.value_dp, it) }
+            format = { tr(R.string.value_dp, it) }
         )
         // v1.3.6: 카드 ⑧ 모서리 둥글기(%) — 가로 알약·확장 알림창·세로 엣지 공통
         bindSlider(
@@ -561,13 +586,13 @@ class MainActivity : Activity() {
             getter = { prefs.cornerRadiusPct },
             setter = {
                 prefs.cornerRadiusPct = it
-                txtValueCorner.text = getString(R.string.value_percent, it)
+                txtValueCorner.text = tr(R.string.value_percent, it)
                 seekCorner.progress = (it - IslandPrefs.MIN_CORNER_PCT)
                     .coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
                 refreshPillShapeChips()
                 previewNotifSoon()
             },
-            format = { getString(R.string.value_percent, it) },
+            format = { tr(R.string.value_percent, it) },
             onStop = { previewNotifNow() }
         )
         // v1.3.6: 테두리 두께 (0.0~6.0dp, 0.1dp 단위)
@@ -580,7 +605,7 @@ class MainActivity : Activity() {
                 refreshNotifPresetChips()
                 previewNotifSoon()
             },
-            format = { getString(R.string.value_dp_decimal, it / 10f) },
+            format = { tr(R.string.value_dp_decimal, it / 10f) },
             onStop = { previewNotifNow() }
         )
         // v1.3.7: 알림창 높이 (52~112dp, 1dp 단위 — 64dp 이하면 자동 컴팩트)
@@ -593,7 +618,7 @@ class MainActivity : Activity() {
                 refreshNotifPresetChips()
                 previewNotifSoon()
             },
-            format = { getString(R.string.value_dp, it) },
+            format = { tr(R.string.value_dp, it) },
             onStop = { previewNotifNow() }
         )
         // v1.3.7: 알림창 폭 (68~96%)
@@ -606,7 +631,7 @@ class MainActivity : Activity() {
                 refreshNotifPresetChips()
                 previewNotifSoon()
             },
-            format = { getString(R.string.value_percent, it) },
+            format = { tr(R.string.value_percent, it) },
             onStop = { previewNotifNow() }
         )
         // v1.3.8: Auto-Peek 노출 시간(3~10초)
@@ -615,7 +640,7 @@ class MainActivity : Activity() {
             AutoPeekBook.MIN_TIMEOUT_SEC, AutoPeekBook.MAX_TIMEOUT_SEC,
             getter = { prefs.autoPeekTimeoutSec },
             setter = { prefs.autoPeekTimeoutSec = it },
-            format = { getString(R.string.value_sec, it) }
+            format = { tr(R.string.value_sec, it) }
         )
         // v1.3.8: 완충 기준(80~100%, 기본 95%)
         bindSlider(
@@ -623,7 +648,7 @@ class MainActivity : Activity() {
             AutoPeekBook.MIN_FULL_CHARGE_PCT, AutoPeekBook.MAX_FULL_CHARGE_PCT,
             getter = { prefs.fullChargePct },
             setter = { prefs.fullChargePct = it },
-            format = { getString(R.string.value_percent, it) }
+            format = { tr(R.string.value_percent, it) }
         )
     }
 
@@ -639,7 +664,7 @@ class MainActivity : Activity() {
         if (!::notifPresetRow.isInitialized) return
         if (notifPresetChips.isEmpty()) {
             notifPresets.forEach { preset ->
-                val chip = makeChip(getString(notifPresetLabelRes(preset)), false)
+                val chip = makeChip(tr(notifPresetLabelRes(preset)), false)
                 chip.layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(8) }
@@ -699,7 +724,7 @@ class MainActivity : Activity() {
     /** v1.3.6: 모서리 값 변경 시 카드 ⑦·⑧ 슬라이더와 모양 칩을 함께 동기화 */
     private fun syncCornerUi(pct: Int) {
         val v = pct.coerceIn(IslandPrefs.MIN_CORNER_PCT, IslandPrefs.MAX_CORNER_PCT)
-        txtValuePillCorner.text = getString(R.string.value_percent, v)
+        txtValuePillCorner.text = tr(R.string.value_percent, v)
         val prog = (v - IslandPrefs.MIN_CORNER_PCT).coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
         if (seekPillCorner.progress != prog) seekPillCorner.progress = prog
         refreshPillShapeChips()
@@ -709,7 +734,7 @@ class MainActivity : Activity() {
         val ok = prefs.loadSlot(slot)
         Toast.makeText(
             this,
-            getString(if (ok) R.string.toast_slot_loaded else R.string.toast_slot_empty, slot),
+            tr(if (ok) R.string.toast_slot_loaded else R.string.toast_slot_empty, slot),
             Toast.LENGTH_SHORT
         ).show()
         if (ok) refreshUi()
@@ -745,21 +770,21 @@ class MainActivity : Activity() {
     }
 
     private fun updateValueLabels() {
-        txtValueX.text = getString(R.string.value_percent, (prefs.posXRatio * 100f).toInt())
-        txtValueY.text = getString(R.string.value_percent, (prefs.posYRatio * 100f).toInt())
-        txtValueScale.text = getString(R.string.value_percent, prefs.pillScalePct)
-        txtValueThickness.text = getString(R.string.value_dp, prefs.pillHeightDp)
+        txtValueX.text = tr(R.string.value_percent, (prefs.posXRatio * 100f).toInt())
+        txtValueY.text = tr(R.string.value_percent, (prefs.posYRatio * 100f).toInt())
+        txtValueScale.text = tr(R.string.value_percent, prefs.pillScalePct)
+        txtValueThickness.text = tr(R.string.value_dp, prefs.pillHeightDp)
         seekX.progress = (prefs.posXRatio * 100f).toInt().coerceIn(0, 100)
         seekY.progress = (prefs.posYRatio * 100f).toInt().coerceIn(0, 100)
         seekScale.progress = (prefs.pillScalePct - IslandPrefs.MIN_PILL_SCALE)
             .coerceIn(0, IslandPrefs.MAX_PILL_SCALE - IslandPrefs.MIN_PILL_SCALE)
         seekThickness.progress = (prefs.pillHeightDp - IslandPrefs.MIN_PILL_HEIGHT)
             .coerceIn(0, IslandPrefs.MAX_PILL_HEIGHT - IslandPrefs.MIN_PILL_HEIGHT)
-        txtValueEdgeWidth.text = getString(R.string.value_dp, prefs.edgeWidthDp)
-        txtValueEdgeLength.text = getString(R.string.value_dp, prefs.edgeLengthDp)
-        txtValueEdgeMargin.text = getString(R.string.value_dp, prefs.edgeMarginDp)
-        txtValueCorner.text = getString(R.string.value_percent, prefs.cornerRadiusPct)
-        txtValueAlpha.text = getString(R.string.value_percent, prefs.pillAlphaPct)
+        txtValueEdgeWidth.text = tr(R.string.value_dp, prefs.edgeWidthDp)
+        txtValueEdgeLength.text = tr(R.string.value_dp, prefs.edgeLengthDp)
+        txtValueEdgeMargin.text = tr(R.string.value_dp, prefs.edgeMarginDp)
+        txtValueCorner.text = tr(R.string.value_percent, prefs.cornerRadiusPct)
+        txtValueAlpha.text = tr(R.string.value_percent, prefs.pillAlphaPct)
         seekEdgeWidth.progress = (prefs.edgeWidthDp - IslandPrefs.MIN_EDGE_WIDTH)
             .coerceIn(0, IslandPrefs.MAX_EDGE_WIDTH - IslandPrefs.MIN_EDGE_WIDTH)
         seekEdgeLength.progress = (prefs.edgeLengthDp - IslandPrefs.MIN_EDGE_LENGTH)
@@ -770,28 +795,28 @@ class MainActivity : Activity() {
             .coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
         seekAlpha.progress = (prefs.pillAlphaPct - IslandPrefs.MIN_ALPHA_PCT)
             .coerceIn(0, IslandPrefs.MAX_ALPHA_PCT - IslandPrefs.MIN_ALPHA_PCT)
-        txtValueIdleIconSize.text = getString(R.string.value_dp, prefs.idleIconSizeDp)
+        txtValueIdleIconSize.text = tr(R.string.value_dp, prefs.idleIconSizeDp)
         seekIdleIconSize.progress = (prefs.idleIconSizeDp - IslandPrefs.MIN_IDLE_ICON_SIZE)
             .coerceIn(0, IslandPrefs.MAX_IDLE_ICON_SIZE - IslandPrefs.MIN_IDLE_ICON_SIZE)
         // v1.3.6: 카드 ⑧ 모서리·테두리 두께
-        txtValuePillCorner.text = getString(R.string.value_percent, prefs.cornerRadiusPct)
+        txtValuePillCorner.text = tr(R.string.value_percent, prefs.cornerRadiusPct)
         seekPillCorner.progress = (prefs.cornerRadiusPct - IslandPrefs.MIN_CORNER_PCT)
             .coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
         val borderTenths = (prefs.pillBorderWidthDp * 10f + 0.5f).toInt().coerceIn(0, 60)
-        txtValueBorderWidth.text = getString(R.string.value_dp_decimal, borderTenths / 10f)
+        txtValueBorderWidth.text = tr(R.string.value_dp_decimal, borderTenths / 10f)
         seekBorderWidth.progress = borderTenths
         // v1.3.7: 알림창 높이·폭
         val notifHeight = (prefs.notifCardHeightDp + 0.5f).toInt().coerceIn(
             NotifCardBook.MIN_HEIGHT_DP.toInt(), NotifCardBook.MAX_HEIGHT_DP.toInt()
         )
-        txtValueNotifHeight.text = getString(R.string.value_dp, notifHeight)
+        txtValueNotifHeight.text = tr(R.string.value_dp, notifHeight)
         seekNotifHeight.progress = notifHeight - NotifCardBook.MIN_HEIGHT_DP.toInt()
-        txtValueNotifWidth.text = getString(R.string.value_percent, prefs.notifCardWidthPct)
+        txtValueNotifWidth.text = tr(R.string.value_percent, prefs.notifCardWidthPct)
         seekNotifWidth.progress = prefs.notifCardWidthPct - NotifCardBook.MIN_WIDTH_PCT
         // v1.3.8: Auto-Peek
-        txtValueAutoPeekTimeout.text = getString(R.string.value_sec, prefs.autoPeekTimeoutSec)
+        txtValueAutoPeekTimeout.text = tr(R.string.value_sec, prefs.autoPeekTimeoutSec)
         seekAutoPeekTimeout.progress = prefs.autoPeekTimeoutSec - AutoPeekBook.MIN_TIMEOUT_SEC
-        txtValueAutoPeekFullCharge.text = getString(R.string.value_percent, prefs.fullChargePct)
+        txtValueAutoPeekFullCharge.text = tr(R.string.value_percent, prefs.fullChargePct)
         seekAutoPeekFullCharge.progress = prefs.fullChargePct - AutoPeekBook.MIN_FULL_CHARGE_PCT
     }
 
@@ -819,7 +844,7 @@ class MainActivity : Activity() {
         pillShapeRow.removeAllViews()
         shapeChips.clear()
         shapeStyles.forEach { style ->
-            val chip = makeChip(getString(shapeLabelRes(style)), style == active)
+            val chip = makeChip(tr(shapeLabelRes(style)), style == active)
             chip.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(8) }
@@ -837,7 +862,7 @@ class MainActivity : Activity() {
         expandAnimRow.removeAllViews()
         expandAnimChips.clear()
         expandStyles.forEach { style ->
-            val chip = makeChip(getString(expandLabelRes(style)), style == active)
+            val chip = makeChip(tr(expandLabelRes(style)), style == active)
             chip.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(8) }
@@ -884,7 +909,7 @@ class MainActivity : Activity() {
         presetRow.removeAllViews()
         presetChips.clear()
         labels.forEachIndexed { index, res ->
-            val chip = makeChip(getString(res), false)
+            val chip = makeChip(tr(res), false)
             chip.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(8) }
@@ -955,7 +980,7 @@ class MainActivity : Activity() {
             R.string.preset_bottom, R.string.preset_edge_left, R.string.preset_edge_right
         )
         labels.forEachIndexed { index, res ->
-            val chip = makeChip(getString(res), index == active)
+            val chip = makeChip(tr(res), index == active)
             chip.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(8) }
@@ -970,7 +995,7 @@ class MainActivity : Activity() {
         orientationRow.removeAllViews()
         orientationChips.clear()
         labels.forEachIndexed { index, res ->
-            val chip = makeChip(getString(res), false)
+            val chip = makeChip(tr(res), false)
             chip.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 if (index > 0) marginStart = dp(8)
             }
@@ -999,7 +1024,7 @@ class MainActivity : Activity() {
                     setStroke(dp(1), getColor(R.color.row_stroke))
                 }
             }
-            chip.text = getString(labels[i])
+            chip.text = tr(labels[i])
         }
     }
 
@@ -1010,7 +1035,7 @@ class MainActivity : Activity() {
         val overlayOk = Settings.canDrawOverlays(this)
         val notifOk = isNotificationAccessGranted()
 
-        txtStatus.text = getString(if (running) R.string.status_running else R.string.status_stopped)
+        txtStatus.text = tr(if (running) R.string.status_running else R.string.status_stopped)
         txtStatus.setTextColor(getColor(if (running) R.color.ok else R.color.text_secondary))
         txtStatus.background = GradientDrawable().apply {
             cornerRadius = dpF(100f)
@@ -1018,7 +1043,7 @@ class MainActivity : Activity() {
         }
 
         if (running) {
-            btnToggle.text = getString(R.string.btn_stop)
+            btnToggle.text = tr(R.string.btn_stop)
             btnToggle.setTextColor(0xFFFF8A8A.toInt())
             btnToggle.background = GradientDrawable().apply {
                 cornerRadius = dpF(16f)
@@ -1026,7 +1051,7 @@ class MainActivity : Activity() {
                 setStroke(dp(1), 0xFF7A3B4B.toInt())
             }
         } else {
-            btnToggle.text = getString(R.string.btn_start)
+            btnToggle.text = tr(R.string.btn_start)
             btnToggle.setTextColor(Color.WHITE)
             btnToggle.background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
@@ -1074,13 +1099,113 @@ class MainActivity : Activity() {
         refreshPillShapeChips()
         refreshExpandAnimChips()
         refreshNotifPresetChips()
+        refreshLanguageUi()
+    }
+
+    // ------------------------------------------------- v1.3.9 인앱 언어 선택 (내장 8개 + GitHub 원격 언어 팩)
+
+    private fun languageLabelRes(tag: String): Int = when (AppLocaleBook.normalize(tag)) {
+        AppLocaleBook.TAG_KO -> R.string.lang_ko
+        AppLocaleBook.TAG_EN -> R.string.lang_en
+        AppLocaleBook.TAG_JA -> R.string.lang_ja
+        AppLocaleBook.TAG_FIL -> R.string.lang_fil
+        AppLocaleBook.TAG_MY -> R.string.lang_my
+        AppLocaleBook.TAG_VI -> R.string.lang_vi
+        AppLocaleBook.TAG_RU -> R.string.lang_ru
+        AppLocaleBook.TAG_ES -> R.string.lang_es
+        else -> R.string.lang_system
+    }
+
+    /** 언어 코드 표시 이름 — 내장 언어는 리소스, 원격 전용 언어(zh 등)는 원격 팩의 name */
+    private fun languageLabelFor(tag: String): String {
+        val t = AppLocaleBook.resolveTag(tag)
+        if (t == AppLocaleBook.TAG_SYSTEM || AppLocaleBook.isBuiltin(t)) return tr(languageLabelRes(t))
+        return RemoteLanguageManager.remoteName(this, t) ?: t
+    }
+
+    private fun refreshLanguageUi() {
+        if (!::btnLanguage.isInitialized) return
+        btnLanguage.text = tr(R.string.language_button, languageLabelFor(prefs.appLanguage))
+        if (::txtLanguagePackStatus.isInitialized) {
+            val pack = RemoteLanguageManager.loadCached(this)
+            txtLanguagePackStatus.text = if (pack == null) {
+                tr(R.string.language_pack_none, AppLocaleBook.localeFolderSuffixes.size + 1)
+            } else {
+                tr(R.string.language_pack_status, pack.version, pack.languages.size)
+            }
+        }
+    }
+
+    private fun showLanguageDialog() {
+        val langs = RemoteLanguageManager.dialogLanguages(this) // (code, remoteName)
+        val labels = langs.map { (code, rname) ->
+            if (code == AppLocaleBook.TAG_SYSTEM || AppLocaleBook.isBuiltin(code)) tr(languageLabelRes(code))
+            else rname.ifEmpty { code }
+        }.toTypedArray()
+        val current = langs.indexOfFirst { it.first == prefs.appLanguage }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle(R.string.language_dialog_title)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                dialog.dismiss()
+                applyAppLanguage(langs[which].first)
+            }
+            .setNegativeButton(R.string.btn_close, null)
+            .show()
+    }
+
+    /** '언어 목록 업데이트' — GitHub releases/languages.json 을 받아 원격 언어 팩을 갱신합니다. */
+    private fun updateLanguagePack() {
+        if (langPackBusy) return
+        langPackBusy = true
+        val prevVersion = RemoteLanguageManager.loadCached(this)?.version
+        if (::txtLanguagePackStatus.isInitialized) txtLanguagePackStatus.text = tr(R.string.language_pack_updating)
+        RemoteLanguageManager.fetch(this) { pack, err ->
+            langPackBusy = false
+            if (!::txtLanguagePackStatus.isInitialized) return@fetch
+            if (pack != null) {
+                val same = prevVersion != null && prevVersion == pack.version
+                val msg = if (same) {
+                    tr(R.string.language_pack_latest, pack.version, pack.languages.size)
+                } else {
+                    tr(R.string.language_pack_updated, pack.version, pack.languages.size)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                refreshLanguageUi()
+                RemoteLanguageManager.applyToViews(this, findViewById(android.R.id.content))
+            } else {
+                txtLanguagePackStatus.text = tr(R.string.language_pack_failed, err ?: "?")
+            }
+        }
+    }
+
+    /** 언어를 바꾸면 서비스가 실행 중일 때만 재시작해 오버레이·알림 채널·미리보기 문구를 새 언어로 갱신하고 화면을 다시 만듭니다. */
+    private fun applyAppLanguage(tag: String) {
+        val resolved = AppLocaleBook.resolveTag(tag)
+        if (resolved == prefs.appLanguage) return
+        prefs.appLanguage = resolved
+        if (DynamicIslandService.isRunning) {
+            try {
+                val app = applicationContext
+                app.stopService(Intent(app, DynamicIslandService::class.java))
+                Handler(Looper.getMainLooper()).postDelayed({
+                    try {
+                        val i = Intent(app, DynamicIslandService::class.java)
+                            .setAction(DynamicIslandService.ACTION_START)
+                        app.startForegroundService(i)
+                    } catch (_: Exception) {
+                    }
+                }, 300L)
+            } catch (_: Exception) {
+            }
+        }
+        recreate()
     }
 
     /** v1.3.8: Auto-Peek 카드의 '사용 정보 접근' 상태 한 줄 */
     private fun updateAutoPeekUsageUi() {
         if (!::txtAutoPeekUsage.isInitialized) return
         val granted = hasUsageAccess()
-        txtAutoPeekUsage.text = getString(
+        txtAutoPeekUsage.text = tr(
             if (granted) R.string.auto_peek_usage_granted else R.string.auto_peek_usage_needed
         )
         txtAutoPeekUsage.setTextColor(
@@ -1106,7 +1231,7 @@ class MainActivity : Activity() {
     private fun allCharacterEntries(): List<CharEntry> {
         val lang = charLang()
         val out = ArrayList<CharEntry>()
-        for (b in IslandCharacters.builtin) out.add(CharEntry(b.id, getString(b.nameRes), null))
+        for (b in IslandCharacters.builtin) out.add(CharEntry(b.id, tr(b.nameRes), null))
         remotePack?.characters?.forEach { rc -> out.add(CharEntry(rc.id, rc.localizedName(lang), rc)) }
         return out
     }
@@ -1196,7 +1321,7 @@ class MainActivity : Activity() {
     private fun selectCharacter(entry: CharEntry) {
         prefs.idleCharacter = entry.id
         buildCharacterGrid()
-        Toast.makeText(this, getString(R.string.toast_char_selected, entry.label), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr(R.string.toast_char_selected, entry.label), Toast.LENGTH_SHORT).show()
     }
 
     private fun buildColorRow() {
@@ -1214,7 +1339,7 @@ class MainActivity : Activity() {
                     setColor(color)
                     if (isSel) setStroke(dp(2), Color.WHITE) else setStroke(dp(1), 0x33FFFFFF)
                 }
-                contentDescription = getString(entry.nameRes)
+                contentDescription = tr(entry.nameRes)
                 isClickable = true
                 isFocusable = true
                 setOnClickListener {
@@ -1231,7 +1356,7 @@ class MainActivity : Activity() {
         val labels = listOf(R.string.char_speed_slow, R.string.char_speed_normal, R.string.char_speed_fast)
         val sel = prefs.characterSpeed
         labels.forEachIndexed { i, res ->
-            val chip = makeChip(getString(res), i == sel)
+            val chip = makeChip(tr(res), i == sel)
             chip.layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { marginEnd = dp(8) }
@@ -1254,16 +1379,16 @@ class MainActivity : Activity() {
         updatingUi = false
         val rp = remotePack
         txtRemotePackStatus.text = if (rp != null) {
-            getString(R.string.char_remote_status, rp.version, rp.updatedAt, rp.characters.size)
+            tr(R.string.char_remote_status, rp.version, rp.updatedAt, rp.characters.size)
         } else {
-            getString(R.string.char_remote_none)
+            tr(R.string.char_remote_none)
         }
     }
 
     private fun fetchRemoteCharacters() {
         btnCharUpdate.isEnabled = false
         btnCharUpdate.alpha = 0.5f
-        txtRemotePackStatus.text = getString(R.string.char_remote_updating)
+        txtRemotePackStatus.text = tr(R.string.char_remote_updating)
         RemoteCharacterManager.fetch(this) { pack, err ->
             btnCharUpdate.isEnabled = true
             btnCharUpdate.alpha = 1f
@@ -1271,10 +1396,10 @@ class MainActivity : Activity() {
                 remotePack = pack
                 buildCharacterUi()
                 DynamicIslandService.instance?.reloadRemotePack()
-                Toast.makeText(this, getString(R.string.toast_char_updated, pack.characters.size), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, tr(R.string.toast_char_updated, pack.characters.size), Toast.LENGTH_SHORT).show()
             } else {
                 refreshCharacterUi()
-                Toast.makeText(this, getString(R.string.toast_char_update_failed, err ?: "?"), Toast.LENGTH_LONG).show()
+                Toast.makeText(this, tr(R.string.toast_char_update_failed, err ?: "?"), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -1282,7 +1407,7 @@ class MainActivity : Activity() {
     // ------------------------------------------------- v1.3.2 GitHub 인앱 앱 업데이트
 
     private fun refreshUpdateUi() {
-        txtUpdateCurrent.text = getString(
+        txtUpdateCurrent.text = tr(
             R.string.update_current_version,
             AppUpdateManager.currentVersionName(this),
             AppUpdateManager.currentVersionCode(this)
@@ -1294,25 +1419,25 @@ class MainActivity : Activity() {
         updateBusy = true
         btnUpdateCheck.isEnabled = false
         btnUpdateCheck.alpha = 0.5f
-        if (!silent) txtUpdateStatus.text = getString(R.string.update_checking)
+        if (!silent) txtUpdateStatus.text = tr(R.string.update_checking)
         AppUpdateManager.check { info, err ->
             updateBusy = false
             btnUpdateCheck.isEnabled = true
             btnUpdateCheck.alpha = 1f
             if (info == null) {
-                if (!silent) txtUpdateStatus.text = getString(R.string.update_check_failed, err ?: "?")
+                if (!silent) txtUpdateStatus.text = tr(R.string.update_check_failed, err ?: "?")
                 return@check
             }
             if (AppUpdateManager.isNewer(this, info)) {
                 pendingUpdate = info
-                txtUpdateStatus.text = getString(R.string.update_available, info.latestVersionName, info.latestVersionCode)
+                txtUpdateStatus.text = tr(R.string.update_available, info.latestVersionName, info.latestVersionCode)
                 txtUpdateNotes.text = info.notes(charLang())
                 txtUpdateNotes.visibility = View.VISIBLE
                 btnUpdateInstall.visibility = View.VISIBLE
-                btnUpdateInstall.text = getString(R.string.btn_update_install)
+                btnUpdateInstall.text = tr(R.string.btn_update_install)
             } else if (!silent) {
                 pendingUpdate = null
-                txtUpdateStatus.text = getString(R.string.update_latest)
+                txtUpdateStatus.text = tr(R.string.update_latest)
                 txtUpdateNotes.visibility = View.GONE
                 btnUpdateInstall.visibility = View.GONE
             }
@@ -1329,7 +1454,7 @@ class MainActivity : Activity() {
         if (cached != null) {
             updateDownloadedFile = cached
             if (!AppUpdateManager.install(this, cached)) {
-                txtUpdateStatus.text = getString(R.string.update_need_install_permission)
+                txtUpdateStatus.text = tr(R.string.update_need_install_permission)
             }
             return
         }
@@ -1338,12 +1463,12 @@ class MainActivity : Activity() {
         btnUpdateInstall.isEnabled = false
         btnUpdateInstall.alpha = 0.5f
         btnUpdateCheck.isEnabled = false
-        txtUpdateStatus.text = getString(R.string.update_downloading, 0)
+        txtUpdateStatus.text = tr(R.string.update_downloading, 0)
         AppUpdateManager.download(
             this,
             info,
             onProgress = { pct ->
-                txtUpdateStatus.text = getString(R.string.update_downloading, pct)
+                txtUpdateStatus.text = tr(R.string.update_downloading, pct)
             },
             onDone = { file, err ->
                 updateBusy = false
@@ -1351,21 +1476,21 @@ class MainActivity : Activity() {
                 btnUpdateInstall.alpha = 1f
                 btnUpdateCheck.isEnabled = true
                 if (file == null) {
-                    txtUpdateStatus.text = getString(R.string.update_download_failed, err ?: "?")
+                    txtUpdateStatus.text = tr(R.string.update_download_failed, err ?: "?")
                     return@download
                 }
                 updateDownloadedFile = file
-                txtUpdateStatus.text = getString(R.string.update_downloaded)
-                btnUpdateInstall.text = getString(R.string.btn_update_install_now)
+                txtUpdateStatus.text = tr(R.string.update_downloaded)
+                btnUpdateInstall.text = tr(R.string.btn_update_install_now)
                 if (!AppUpdateManager.install(this, file)) {
-                    txtUpdateStatus.text = getString(R.string.update_need_install_permission)
+                    txtUpdateStatus.text = tr(R.string.update_need_install_permission)
                 }
             }
         )
     }
 
     private fun updatePermissionText(view: TextView, granted: Boolean) {
-        view.text = getString(if (granted) R.string.perm_status_granted else R.string.perm_status_needed)
+        view.text = tr(if (granted) R.string.perm_status_granted else R.string.perm_status_needed)
         view.setTextColor(getColor(if (granted) R.color.ok else R.color.warn))
     }
 
@@ -1447,9 +1572,9 @@ class MainActivity : Activity() {
     private fun updateManageNotifAppsStatus() {
         val excluded = prefs.excludedNotificationPackages.size
         txtManageNotifAppsStatus.text = when {
-            !prefs.notifAppsEnabled -> getString(R.string.notif_apps_status_off)
-            excluded == 0 -> getString(R.string.notif_apps_status_all)
-            else -> getString(R.string.notif_apps_status_excluded, excluded)
+            !prefs.notifAppsEnabled -> tr(R.string.notif_apps_status_off)
+            excluded == 0 -> tr(R.string.notif_apps_status_all)
+            else -> tr(R.string.notif_apps_status_excluded, excluded)
         }
     }
 
@@ -1485,9 +1610,9 @@ class MainActivity : Activity() {
     private fun updateVideoUsageUi() {
         val granted = hasUsageAccess()
         txtVideoUsageStatus.text = when {
-            !prefs.videoUsageDetect -> getString(R.string.video_usage_status_off)
-            granted -> getString(R.string.video_usage_status_granted)
-            else -> getString(R.string.video_usage_status_needed)
+            !prefs.videoUsageDetect -> tr(R.string.video_usage_status_off)
+            granted -> tr(R.string.video_usage_status_granted)
+            else -> tr(R.string.video_usage_status_needed)
         }
         txtVideoUsageStatus.setTextColor(
             if (prefs.videoUsageDetect && granted) getColor(R.color.accent) else getColor(R.color.text_secondary)
@@ -1496,7 +1621,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateManageVideoAppsStatus() {
-        txtManageVideoAppsStatus.text = getString(
+        txtManageVideoAppsStatus.text = tr(
             R.string.video_apps_manage_status,
             prefs.videoHideForcePackages.size,
             prefs.videoHideExcludePackages.size
@@ -1520,7 +1645,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(4), dp(20), 0)
         }
         root.addView(TextView(this).apply {
-            text = getString(R.string.video_apps_dialog_hint)
+            text = tr(R.string.video_apps_dialog_hint)
             setTextColor(getColor(R.color.text_secondary))
             textSize = 12f
         })
@@ -1530,7 +1655,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, 0)
         }
         val chipHide = TextView(this).apply {
-            text = getString(R.string.video_apps_mode_hide)
+            text = tr(R.string.video_apps_mode_hide)
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -1540,7 +1665,7 @@ class MainActivity : Activity() {
             ).apply { marginEnd = dp(8) }
         }
         val chipShow = TextView(this).apply {
-            text = getString(R.string.video_apps_mode_show)
+            text = tr(R.string.video_apps_mode_show)
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -1551,7 +1676,7 @@ class MainActivity : Activity() {
         root.addView(chipRow)
 
         val searchEdit = EditText(this).apply {
-            hint = getString(R.string.notif_apps_search_hint)
+            hint = tr(R.string.notif_apps_search_hint)
             setSingleLine(true)
             setTextColor(getColor(R.color.text_primary))
             setHintTextColor(getColor(R.color.text_secondary))
@@ -1568,7 +1693,7 @@ class MainActivity : Activity() {
         ).apply { topMargin = dp(10) })
 
         root.addView(TextView(this).apply {
-            text = getString(R.string.video_apps_list_hint)
+            text = tr(R.string.video_apps_list_hint)
             setTextColor(getColor(R.color.text_secondary))
             textSize = 11f
             setPadding(0, dp(10), 0, dp(6))
@@ -1652,7 +1777,7 @@ class MainActivity : Activity() {
         root.addView(listView)
 
         val emptyView = TextView(this).apply {
-            text = getString(R.string.video_apps_empty)
+            text = tr(R.string.video_apps_empty)
             setTextColor(getColor(R.color.text_secondary))
             textSize = 13f
             gravity = Gravity.CENTER
@@ -1756,27 +1881,27 @@ class MainActivity : Activity() {
     }
 
     private fun buildQuickPresets(): List<QuickPreset> = listOf(
-        QuickPreset(getString(R.string.chip_pickle), IslandColors.PICKLE) { app ->
+        QuickPreset(tr(R.string.chip_pickle), IslandColors.PICKLE) { app ->
             NotifBrands.match(app.packageName, app.label) == NotifBrand.PICKLE
         },
-        QuickPreset(getString(R.string.chip_muse), IslandColors.MUSE) { app ->
+        QuickPreset(tr(R.string.chip_muse), IslandColors.MUSE) { app ->
             NotifBrands.match(app.packageName, app.label) == NotifBrand.MUSE
         },
-        QuickPreset(getString(R.string.chip_gemini), IslandColors.GEMINI) { app ->
+        QuickPreset(tr(R.string.chip_gemini), IslandColors.GEMINI) { app ->
             NotifBrands.match(app.packageName, app.label) == NotifBrand.GEMINI
         },
-        QuickPreset(getString(R.string.chip_kakao), IslandColors.KAKAO) { app ->
+        QuickPreset(tr(R.string.chip_kakao), IslandColors.KAKAO) { app ->
             app.packageName in IslandNotificationListener.KAKAO_PACKAGES
         },
-        QuickPreset(getString(R.string.chip_line), IslandColors.LINE) { app ->
+        QuickPreset(tr(R.string.chip_line), IslandColors.LINE) { app ->
             app.packageName in IslandNotificationListener.LINE_PACKAGES
         },
-        QuickPreset(getString(R.string.chip_mail), IslandColors.EMAIL) { app ->
+        QuickPreset(tr(R.string.chip_mail), IslandColors.EMAIL) { app ->
             val l = app.label.lowercase()
             app.packageName in IslandNotificationListener.EMAIL_PACKAGES ||
                 l.contains("mail") || l.contains("메일") || l.contains("メール") || l.contains("outlook")
         },
-        QuickPreset(getString(R.string.chip_insta), IslandColors.INSTAGRAM) { app ->
+        QuickPreset(tr(R.string.chip_insta), IslandColors.INSTAGRAM) { app ->
             val l = app.label.lowercase()
             app.packageName in IslandNotificationListener.INSTAGRAM_PACKAGES || l.contains("instagram")
         }
@@ -1805,13 +1930,13 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         masterTexts.addView(TextView(this).apply {
-            text = getString(R.string.notif_apps_master)
+            text = tr(R.string.notif_apps_master)
             setTextColor(getColor(R.color.text_primary))
             textSize = 15f
             setTypeface(typeface, Typeface.BOLD)
         })
         masterTexts.addView(TextView(this).apply {
-            text = getString(R.string.notif_apps_master_desc)
+            text = tr(R.string.notif_apps_master_desc)
             setTextColor(getColor(R.color.text_secondary))
             textSize = 12f
             setPadding(0, dp(2), 0, 0)
@@ -1827,7 +1952,7 @@ class MainActivity : Activity() {
 
         // 2) 빠른 선택 칩
         rootView.addView(TextView(this).apply {
-            text = getString(R.string.notif_apps_chips_hint)
+            text = tr(R.string.notif_apps_chips_hint)
             setTextColor(getColor(R.color.text_secondary))
             textSize = 12f
             setPadding(0, dp(12), 0, dp(6))
@@ -1878,7 +2003,7 @@ class MainActivity : Activity() {
 
         // 3) 앱 검색
         val searchEdit = EditText(this).apply {
-            hint = getString(R.string.notif_apps_search_hint)
+            hint = tr(R.string.notif_apps_search_hint)
             setSingleLine(true)
             setTextColor(getColor(R.color.text_primary))
             setHintTextColor(getColor(R.color.text_secondary))
@@ -1895,7 +2020,7 @@ class MainActivity : Activity() {
         ).apply { topMargin = dp(10) })
 
         rootView.addView(TextView(this).apply {
-            text = getString(R.string.notif_apps_list_hint)
+            text = tr(R.string.notif_apps_list_hint)
             setTextColor(getColor(R.color.text_secondary))
             textSize = 11f
             setPadding(0, dp(10), 0, dp(6))
@@ -1961,7 +2086,7 @@ class MainActivity : Activity() {
         rootView.addView(listView)
 
         val emptyView = TextView(this).apply {
-            text = getString(R.string.notif_apps_empty)
+            text = tr(R.string.notif_apps_empty)
             setTextColor(getColor(R.color.text_secondary))
             textSize = 13f
             gravity = Gravity.CENTER
@@ -2001,7 +2126,7 @@ class MainActivity : Activity() {
                 if (matching.isEmpty()) {
                     Toast.makeText(
                         this@MainActivity,
-                        getString(R.string.notif_apps_preset_not_found, preset.label),
+                        tr(R.string.notif_apps_preset_not_found, preset.label),
                         Toast.LENGTH_SHORT
                     ).show()
                     return@setOnClickListener
@@ -2049,9 +2174,9 @@ class MainActivity : Activity() {
 
     private fun showNotificationTestDialog() {
         val items = arrayOf(
-            getString(R.string.app_name_kakao),
-            getString(R.string.app_name_line),
-            getString(R.string.test_generic_label)
+            tr(R.string.app_name_kakao),
+            tr(R.string.app_name_line),
+            tr(R.string.test_generic_label)
         )
         AlertDialog.Builder(this)
             .setTitle(R.string.test_choose_app)

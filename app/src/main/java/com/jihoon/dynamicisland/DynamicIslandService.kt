@@ -64,6 +64,14 @@ import kotlin.math.min
  */
 class DynamicIslandService : Service() {
 
+    // v1.3.9: 인앱 언어 선택 — 서비스가 만드는 오버레이 문자열·채널·미리보기 문구에 적용
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(AppLocale.wrap(base))
+    }
+
+    /** v1.3.9: 원격 언어 팩(선택 언어가 있으면) → 내장 strings.xml 리소스 순으로 문자열 조회 */
+    private fun tr(resId: Int, vararg args: Any): String = RemoteLanguageManager.tr(this, resId, *args)
+
     companion object {
         private const val TAG = "DynamicIslandService"
 
@@ -79,6 +87,9 @@ class DynamicIslandService : Service() {
         // v1.3.7: 알림창 두께·크기 슬라이더용 실시간 샘플 알림 (고정 key → 재확장 없이 크기만 갱신)
         const val ACTION_TEST_NOTIFICATION_PREVIEW = "com.jihoon.dynamicisland.action.TEST_NOTIFICATION_PREVIEW"
         const val PREVIEW_NOTIF_KEY = "__preview_kakao__"
+        // v1.3.9: 음악 플레이어 카드 미리보기 (설정 카드 ⑧ '음악 미리보기' 버튼)
+        const val ACTION_TEST_MEDIA_PREVIEW = "com.jihoon.dynamicisland.action.TEST_MEDIA_PREVIEW"
+        private const val DEMO_PREVIEW_SHOW_MS = 4500L
         const val EXTRA_TEST_TYPE = "test_type"
         const val TEST_TYPE_KAKAO = 0
         const val TEST_TYPE_LINE = 1
@@ -97,7 +108,6 @@ class DynamicIslandService : Service() {
         private const val IDLE_DEMO_SHOW_MS = 3600L
         private const val DRAG_LONG_PRESS_MS = 380L
 
-        private const val MEDIA_CARD_HEIGHT_DP = 148f
         private const val BATTERY_CARD_HEIGHT_DP = 132f
         private const val EXPANDED_RADIUS_DP = 26f
         private const val EXPANDED_MAX_WIDTH_DP = 400f
@@ -173,6 +183,9 @@ class DynamicIslandService : Service() {
     private var vPercent: TextView? = null
     private var vPlay: ImageButton? = null
     private var mediaExpanded: LinearLayout? = null
+    private var mediaRow: LinearLayout? = null
+    private var mediaTextColumn: LinearLayout? = null
+    private var mediaControls: LinearLayout? = null
     private var batteryCard: BatteryCardView? = null
     private var mediaArt: ImageView? = null
     private var mediaTitle: TextView? = null
@@ -208,6 +221,7 @@ class DynamicIslandService : Service() {
     private var userExpanded: Boolean = false
     private var batteryExpanded: Boolean = false
     private var demoActive: Boolean = false
+    private var demoPreviewTimeout: Runnable? = null
     private var demoProfileIndex: Int = -1
     private var lastCharging: Boolean = false
     private var lastCountedLevel: Int = Int.MIN_VALUE
@@ -372,9 +386,9 @@ class DynamicIslandService : Service() {
             if (mode == lastRingerMode) return
             lastRingerMode = mode
             val label = when (mode) {
-                AudioManager.RINGER_MODE_SILENT -> getString(R.string.ringer_silent)
-                AudioManager.RINGER_MODE_VIBRATE -> getString(R.string.ringer_vibrate)
-                else -> getString(R.string.ringer_sound)
+                AudioManager.RINGER_MODE_SILENT -> tr(R.string.ringer_silent)
+                AudioManager.RINGER_MODE_VIBRATE -> tr(R.string.ringer_vibrate)
+                else -> tr(R.string.ringer_sound)
             }
             showTransient(IslandProfileType.RINGER_MODE, label, "", 2200L)
         }
@@ -386,7 +400,7 @@ class DynamicIslandService : Service() {
             val on = pm.isPowerSaveMode
             if (lastPowerSave == on) return
             lastPowerSave = on
-            val label = getString(if (on) R.string.power_save_on else R.string.power_save_off)
+            val label = tr(if (on) R.string.power_save_on else R.string.power_save_off)
             showTransient(IslandProfileType.POWER_SAVE, label, "", 2200L)
         }
     }
@@ -400,8 +414,8 @@ class DynamicIslandService : Service() {
             } catch (_: Exception) {
                 ""
             }
-            val label = name.ifEmpty { getString(R.string.bluetooth_audio_device) }
-            showTransient(IslandProfileType.BLUETOOTH, label, getString(R.string.bluetooth_connected), 2600L)
+            val label = name.ifEmpty { tr(R.string.bluetooth_audio_device) }
+            showTransient(IslandProfileType.BLUETOOTH, label, tr(R.string.bluetooth_connected), 2600L)
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
@@ -542,6 +556,9 @@ class DynamicIslandService : Service() {
             ACTION_TEST_NOTIFICATION_PREVIEW -> {
                 previewNotificationCard()
             }
+            ACTION_TEST_MEDIA_PREVIEW -> {
+                previewMusicCard()
+            }
             else -> {
                 IslandNotificationListener.instance?.refreshNow()
                 applyMode()
@@ -568,6 +585,8 @@ class DynamicIslandService : Service() {
         transientTimeout?.let { handler.removeCallbacks(it) }
         lowBatteryTimeout?.let { handler.removeCallbacks(it) }
         transferDoneTimeout?.let { handler.removeCallbacks(it) }
+        demoPreviewTimeout?.let { handler.removeCallbacks(it) }
+        demoPreviewTimeout = null
         handler.removeCallbacks(dragLongPressRunnable)
         try {
             prefs.unregisterListener(prefListener)
@@ -636,6 +655,9 @@ class DynamicIslandService : Service() {
         vPercent = v.findViewById(R.id.vPercent)
         vPlay = v.findViewById(R.id.vPlay)
         mediaExpanded = v.findViewById(R.id.mediaExpanded)
+        mediaRow = v.findViewById(R.id.mediaRow)
+        mediaTextColumn = v.findViewById(R.id.mediaTextColumn)
+        mediaControls = v.findViewById(R.id.mediaControls)
         mediaArt = v.findViewById(R.id.mediaArt)
         mediaTitle = v.findViewById(R.id.mediaTitle)
         mediaArtist = v.findViewById(R.id.mediaArtist)
@@ -862,7 +884,7 @@ class DynamicIslandService : Service() {
         val appText: String
         if (pkg.isNullOrEmpty()) {
             kind = "-"
-            appText = getString(R.string.video_diag_none)
+            appText = tr(R.string.video_diag_none)
         } else {
             val label = appLabelCached(pkg)
             appText = if (label.isNotEmpty() && label != pkg) "$label ($pkg)" else pkg
@@ -870,7 +892,7 @@ class DynamicIslandService : Service() {
         }
         val hideText = if (videoHideActive()) "ON" else "OFF"
         val permText = if (granted) "OK" else "OFF"
-        return getString(R.string.video_diag_status, appText, kind, hideText, permText)
+        return tr(R.string.video_diag_status, appText, kind, hideText, permText)
     }
 
     private fun videoOverrides(): VideoAppOverrides = VideoAppOverrides(
@@ -923,6 +945,7 @@ class DynamicIslandService : Service() {
         val sameKey = info.key.isNotEmpty() && info.key == prevKey
         notification = info
         demoActive = false
+        cancelDemoPreview()
         batteryExpanded = false
         chargingTimeout?.let { handler.removeCallbacks(it) }
         chargingTimeout = null
@@ -1162,7 +1185,7 @@ class DynamicIslandService : Service() {
         val box = wakeZoneBoxPx()
         val v = View(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
-            contentDescription = getString(R.string.auto_peek_wake_zone_cd)
+            contentDescription = tr(R.string.auto_peek_wake_zone_cd)
             isClickable = true
             setOnTouchListener { view, e ->
                 when (e.actionMasked) {
@@ -1446,9 +1469,11 @@ class DynamicIslandService : Service() {
                 }
             }
             Cat.MEDIA -> {
-                targetW = expandedWidthPx(IslandProfileType.MUSIC)
-                targetH = dpF(MEDIA_CARD_HEIGHT_DP)
-                targetRadius = dpF(EXPANDED_RADIUS_DP) * cornerScale
+                // v1.3.9: 음악 플레이어 카드도 알림창과 같은 두께·폭·모서리 설정을 1:1로 따릅니다.
+                targetW = notifCardWidthPx(IslandProfileType.MUSIC)
+                targetH = dpF(MediaCardBook.cardHeightDp(prefs.notifCardHeightDp))
+                val baseR = IslandMorphProfiles.spec(IslandProfileType.MESSAGING).expandedRadiusDp * cornerScale
+                targetRadius = dpF(NotifCardBook.effectiveRadiusDp(prefs.notifCardHeightDp, baseR))
             }
             Cat.NOTIF -> {
                 targetW = notifCardWidthPx(notifProfile)
@@ -1801,8 +1826,8 @@ class DynamicIslandService : Service() {
             displayProfile == IslandProfileType.TIMER ||
             displayProfile == IslandProfileType.SYSTEM_EVENT
         val barH = if (barSquare) barW else max(1, edgeBarHeightPx().toInt())
-        val mediaW = max(1, expandedWidthPx(IslandProfileType.MUSIC).toInt())
-        val mediaH = max(1, dpF(MEDIA_CARD_HEIGHT_DP).toInt())
+        val mediaW = max(1, notifCardWidthPx(IslandProfileType.MUSIC).toInt())
+        val mediaH = max(1, dpF(MediaCardBook.cardHeightDp(prefs.notifCardHeightDp)).toInt())
         val notifW = max(1, notifCardWidthPx(notifProfile).toInt())
         val notifH = max(1, dpF(prefs.notifCardHeightDp).toInt())
         val batW = max(1, expandedWidthPx(displayProfile).toInt())
@@ -2882,9 +2907,9 @@ class DynamicIslandService : Service() {
         val level = if (lowBattery) (lowBatteryLevel ?: lastBatteryLevel) else (chargingLevel ?: lastBatteryLevel)
         val charging = !lowBattery && chargingLevel != null
         val status = when {
-            charging && level >= 100 -> getString(R.string.battery_full)
-            charging -> getString(R.string.battery_charging)
-            else -> getString(R.string.battery_discharging)
+            charging && level >= 100 -> tr(R.string.battery_full)
+            charging -> tr(R.string.battery_charging)
+            else -> tr(R.string.battery_discharging)
         }
         batteryCard?.setBattery(level, charging, status)
     }
@@ -2925,7 +2950,7 @@ class DynamicIslandService : Service() {
                 if (lowBattery) {
                     compactLabel?.apply {
                         visibility = View.VISIBLE
-                        text = getString(R.string.low_battery_label)
+                        text = tr(R.string.low_battery_label)
                     }
                     compactChargingGroup?.visibility = View.VISIBLE
                     compactBolt?.visibility = View.GONE
@@ -2952,7 +2977,7 @@ class DynamicIslandService : Service() {
                     visibility = View.VISIBLE
                     gravity = Gravity.CENTER
                     textSize = 12f
-                    text = if (transferDone) getString(R.string.transfer_done)
+                    text = if (transferDone) tr(R.string.transfer_done)
                     else "${notification?.progress?.coerceIn(0, 100) ?: 0}%"
                 }
             }
@@ -2962,7 +2987,7 @@ class DynamicIslandService : Service() {
                     visibility = View.VISIBLE
                     gravity = Gravity.CENTER
                     textSize = 10f
-                    text = n?.headline?.takeIf { it.isNotBlank() } ?: getString(R.string.timer_label)
+                    text = n?.headline?.takeIf { it.isNotBlank() } ?: tr(R.string.timer_label)
                 }
             }
             IslandProfileType.CALL -> {
@@ -2972,7 +2997,7 @@ class DynamicIslandService : Service() {
                     visibility = View.VISIBLE
                     textSize = 11f
                     text = if (notifCollapsed) callLabelText()
-                    else (n?.headline?.ifBlank { getString(R.string.call_incoming_body) } ?: getString(R.string.call_incoming_body))
+                    else (n?.headline?.ifBlank { tr(R.string.call_incoming_body) } ?: tr(R.string.call_incoming_body))
                 }
                 compactWave?.visibility = View.VISIBLE
                 compactWave?.setPlaying(true, IslandMorphProfiles.spec(IslandProfileType.CALL).accent)
@@ -2985,7 +3010,7 @@ class DynamicIslandService : Service() {
                     text = listOfNotNull(
                         n?.headline?.takeIf { it.isNotBlank() },
                         n?.body?.takeIf { it.isNotBlank() }
-                    ).joinToString(" · ").ifBlank { getString(R.string.navigation_label) }
+                    ).joinToString(" · ").ifBlank { tr(R.string.navigation_label) }
                 }
             }
             IslandProfileType.SYSTEM_EVENT -> {
@@ -3112,7 +3137,7 @@ class DynamicIslandService : Service() {
                     vStatusDot?.visibility = View.GONE
                     vPercent?.visibility = View.VISIBLE
                     vPercent?.textSize = if (narrow) 7f else 8f
-                    vPercent?.text = notification?.body?.takeIf { it.isNotBlank() } ?: getString(R.string.timer_label)
+                    vPercent?.text = notification?.body?.takeIf { it.isNotBlank() } ?: tr(R.string.timer_label)
                     vPercent?.setTextColor(spec.accent)
                 }
             }
@@ -3160,7 +3185,7 @@ class DynamicIslandService : Service() {
         val elapsed = ((SystemClock.elapsedRealtime() - callStartElapsed) / 1000L).coerceAtLeast(0L)
         val mm = (elapsed / 60).toString().padStart(2, '0')
         val ss = (elapsed % 60).toString().padStart(2, '0')
-        return "${getString(R.string.call_active)} $mm:$ss"
+        return "${tr(R.string.call_active)} $mm:$ss"
     }
 
     private fun configureIdle() {
@@ -3244,6 +3269,113 @@ class DynamicIslandService : Service() {
         } else {
             updateMediaProgress()
         }
+        applyMediaCardMetrics(isDemo)
+    }
+
+    /**
+     * v1.3.9: 음악 카드 내부 레이아웃을 알림창 설정(높이·폭)과 시스템 글자 크기에 맞춰 반응형으로 적용합니다.
+     * - 높이 ≤86dp: 1줄 가로 미니 플레이어 [아트] 제목·아티스트 [⏮ ⏸ ⏭] (버튼 36~40dp 정사각)
+     * - 높이 > 86dp: 2줄 카드(위 줄 아트+텍스트+진행바 / 아래 줄 ⏮ ⏸ ⏭)
+     */
+    private fun applyMediaCardMetrics(isDemo: Boolean) {
+        val card = mediaExpanded ?: return
+        val m = MediaCardBook.metrics(
+            prefs.notifCardHeightDp,
+            notifCardWidthPx(IslandProfileType.MUSIC) / resources.displayMetrics.density,
+            resources.configuration.fontScale
+        )
+        val padH = dpF(m.paddingH).toInt()
+        val padV = dpF(m.paddingV).toInt()
+        if (card.paddingLeft != padH || card.paddingTop != padV || card.paddingRight != padH || card.paddingBottom != padV) {
+            card.setPadding(padH, padV, padH, padV)
+        }
+        val orientation = if (m.oneRow) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        if (card.orientation != orientation) card.orientation = orientation
+
+        mediaRow?.let { row ->
+            val lp = if (m.oneRow) {
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            } else {
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            row.layoutParams = lp
+            row.gravity = Gravity.CENTER_VERTICAL
+        }
+        mediaControls?.let { ctl ->
+            val lp = if (m.oneRow) {
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT).apply {
+                    marginStart = dpF(m.controlsMarginStartDp).toInt()
+                }
+            } else {
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpF(m.controlsRowDp).toInt()).apply {
+                    topMargin = dpF(m.rowGapDp).toInt()
+                }
+            }
+            ctl.layoutParams = lp
+            ctl.gravity = if (m.oneRow) Gravity.CENTER_VERTICAL else Gravity.CENTER
+        }
+
+        mediaArt?.let { v ->
+            val sz = dpF(m.artDp).toInt()
+            val lp = v.layoutParams
+            if (lp != null && (lp.width != sz || lp.height != sz)) {
+                lp.width = sz
+                lp.height = sz
+                v.layoutParams = lp
+            }
+        }
+        mediaTextColumn?.let { col ->
+            val lp = col.layoutParams as? LinearLayout.LayoutParams
+            val start = dpF(m.artGapDp).toInt()
+            if (lp != null && lp.marginStart != start) {
+                lp.marginStart = start
+                col.layoutParams = lp
+            }
+        }
+        mediaTitle?.let { v ->
+            v.textSize = m.titleSp
+            v.includeFontPadding = false
+            v.maxLines = 1
+        }
+        mediaArtist?.let { v ->
+            v.textSize = m.artistSp
+            v.includeFontPadding = false
+            v.maxLines = 1
+            (v.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val top = dpF(m.lineGapDp).toInt()
+                if (lp.topMargin != top) {
+                    lp.topMargin = top
+                    v.layoutParams = lp
+                }
+            }
+        }
+        mediaProgress?.let { v ->
+            val lp = v.layoutParams
+            val ph = dpF(m.progressHeightDp).toInt()
+            val pt = dpF(m.progressTopDp).toInt()
+            val plp = lp as? LinearLayout.LayoutParams
+            if (lp != null && (lp.height != ph || plp?.topMargin != pt)) {
+                lp.height = ph
+                plp?.topMargin = pt
+                v.layoutParams = lp
+            }
+            if (isDemo || !m.progressVisible) v.visibility = View.GONE
+        }
+        val btnH = dpF(m.buttonDp).toInt()
+        fun styleButton(btn: ImageButton?, widthDp: Float, marginStartDp: Float) {
+            btn ?: return
+            val w = dpF(widthDp).toInt()
+            btn.layoutParams = LinearLayout.LayoutParams(w, btnH).apply {
+                marginStart = dpF(marginStartDp).toInt()
+            }
+            val pad = ((min(w, btnH) - dpF(m.buttonIconDp)) / 2f).toInt().coerceAtLeast(0)
+            if (btn.paddingLeft != pad || btn.paddingTop != pad) {
+                btn.setPadding(pad, pad, pad, pad)
+            }
+        }
+        styleButton(btnPrev, m.prevWidthDp, 0f)
+        styleButton(btnPlay, m.playWidthDp, m.controlGapDp)
+        styleButton(btnNext, m.nextWidthDp, m.controlGapDp)
     }
 
     private fun setCircularArt(view: ImageView?, bitmap: Bitmap?) {
@@ -3387,9 +3519,9 @@ class DynamicIslandService : Service() {
 
     private fun demoInfo(): MediaInfo = MediaInfo(
         packageName = packageName,
-        appName = getString(R.string.app_name),
-        title = getString(R.string.demo_title),
-        artist = getString(R.string.demo_subtitle),
+        appName = tr(R.string.app_name),
+        title = tr(R.string.demo_title),
+        artist = tr(R.string.demo_subtitle),
         artwork = null,
         isPlaying = true,
         controller = null,
@@ -3492,6 +3624,7 @@ class DynamicIslandService : Service() {
             }
             Mode.DEMO_EXPANDED -> {
                 demoActive = false
+                cancelDemoPreview()
                 idleDemoTimeout?.let { handler.removeCallbacks(it) }
                 idleDemoTimeout = null
                 applyMode()
@@ -3735,6 +3868,7 @@ class DynamicIslandService : Service() {
         transientTimeout?.let { handler.removeCallbacks(it) }
         transient = null
         demoActive = false
+        cancelDemoPreview()
         if (lowBatteryLevel != null) {
             lowBatteryTimeout?.let { handler.removeCallbacks(it) }
             lowBatteryTimeout = null
@@ -3796,6 +3930,7 @@ class DynamicIslandService : Service() {
         }
         if (demoActive) {
             demoActive = false
+            cancelDemoPreview()
             applyMode()
             return
         }
@@ -3820,9 +3955,9 @@ class DynamicIslandService : Service() {
             onNotificationReceived(
                 syntheticNotif(
                     IslandProfileType.MESSAGING,
-                    getString(R.string.app_name_kakao),
-                    getString(R.string.test_kakao_sender),
-                    getString(R.string.test_kakao_body),
+                    tr(R.string.app_name_kakao),
+                    tr(R.string.test_kakao_sender),
+                    tr(R.string.test_kakao_body),
                     accent = IslandColors.KAKAO
                 )
             )
@@ -3837,9 +3972,9 @@ class DynamicIslandService : Service() {
     private fun previewNotificationCard() {
         val info = NotifInfo(
             packageName = "com.kakao.talk",
-            appName = getString(R.string.app_name_kakao),
-            headline = getString(R.string.test_kakao_sender),
-            body = getString(R.string.test_kakao_body),
+            appName = tr(R.string.app_name_kakao),
+            headline = tr(R.string.test_kakao_sender),
+            body = tr(R.string.test_kakao_body),
             accentColor = IslandColors.KAKAO,
             icon = loadPackageIcon("com.kakao.talk"),
             pendingIntent = null,
@@ -3850,6 +3985,30 @@ class DynamicIslandService : Service() {
             key = PREVIEW_NOTIF_KEY
         )
         onNotificationReceived(info)
+    }
+
+    /**
+     * v1.3.9: 설정 카드 ⑧ '음악 미리보기' — 슬라이더로 바꾼 알림창 설정을 그대로 적용한
+     * 샘플 음악 카드(DEMO_EXPANDED)를 4.5초 동안 띄웁니다. 다시 누르면 유지 시간이 새로 시작됩니다.
+     */
+    private fun previewMusicCard() {
+        clearDemoOverlays()
+        demoActive = true
+        val r = Runnable {
+            demoPreviewTimeout = null
+            if (demoActive) {
+                demoActive = false
+                applyMode()
+            }
+        }
+        demoPreviewTimeout = r
+        handler.postDelayed(r, DEMO_PREVIEW_SHOW_MS)
+        applyMode()
+    }
+
+    private fun cancelDemoPreview() {
+        demoPreviewTimeout?.let { handler.removeCallbacks(it) }
+        demoPreviewTimeout = null
     }
 
     private fun clearDemoOverlays() {
@@ -3873,6 +4032,7 @@ class DynamicIslandService : Service() {
         lowBatteryLevel = null
         batteryExpanded = false
         demoActive = false
+        cancelDemoPreview()
         userExpanded = false
     }
 
@@ -3915,61 +4075,61 @@ class DynamicIslandService : Service() {
             1 -> onNotificationReceived(
                 syntheticNotif(
                     IslandProfileType.NAVIGATION, "Google Maps",
-                    getString(R.string.demo_nav_title), getString(R.string.demo_nav_body)
+                    tr(R.string.demo_nav_title), tr(R.string.demo_nav_body)
                 )
             )
             2 -> onNotificationReceived(
                 syntheticNotif(
-                    IslandProfileType.MESSAGING, getString(R.string.app_name_kakao),
-                    getString(R.string.test_kakao_sender), getString(R.string.test_kakao_body),
+                    IslandProfileType.MESSAGING, tr(R.string.app_name_kakao),
+                    tr(R.string.test_kakao_sender), tr(R.string.test_kakao_body),
                     accent = IslandColors.KAKAO
                 )
             )
             3 -> onNotificationReceived(
                 syntheticNotif(
                     IslandProfileType.AI_APP, "Pickle", "Pickle",
-                    getString(R.string.demo_ai_body), accent = IslandColors.PICKLE
+                    tr(R.string.demo_ai_body), accent = IslandColors.PICKLE
                 )
             )
             4 -> onNotificationReceived(
                 syntheticNotif(
-                    IslandProfileType.TIMER, getString(R.string.app_name_clock),
-                    getString(R.string.timer_label), "03:00"
+                    IslandProfileType.TIMER, tr(R.string.app_name_clock),
+                    tr(R.string.timer_label), "03:00"
                 )
             )
             5 -> showCharging(BatteryReceiver.readBatteryPercent(this))
             6 -> showLowBatteryDemo(BatteryReceiver.readBatteryPercent(this))
             7 -> onNotificationReceived(
                 syntheticNotif(
-                    IslandProfileType.SYSTEM_EVENT, getString(R.string.app_name_confirm),
-                    getString(R.string.demo_system_title), getString(R.string.demo_system_body)
+                    IslandProfileType.SYSTEM_EVENT, tr(R.string.app_name_confirm),
+                    tr(R.string.demo_system_title), tr(R.string.demo_system_body)
                 )
             )
             8 -> onNotificationReceived(
                 syntheticNotif(
-                    IslandProfileType.CALL, getString(R.string.app_name_phone),
-                    getString(R.string.test_line_sender), getString(R.string.call_incoming_body)
+                    IslandProfileType.CALL, tr(R.string.app_name_phone),
+                    tr(R.string.test_line_sender), tr(R.string.call_incoming_body)
                 )
             )
             9 -> onNotificationReceived(
                 syntheticNotif(
-                    IslandProfileType.TRANSFER, getString(R.string.app_name_transfer),
-                    getString(R.string.demo_transfer_title), getString(R.string.demo_transfer_body),
+                    IslandProfileType.TRANSFER, tr(R.string.app_name_transfer),
+                    tr(R.string.demo_transfer_title), tr(R.string.demo_transfer_body),
                     progress = 63
                 )
             )
-            10 -> showTransient(IslandProfileType.RINGER_MODE, getString(R.string.ringer_sound), "", 2200L)
+            10 -> showTransient(IslandProfileType.RINGER_MODE, tr(R.string.ringer_sound), "", 2200L)
             11 -> showTransient(
                 IslandProfileType.BLUETOOTH, "Baseus Bowie",
-                getString(R.string.bluetooth_connected), 2600L
+                tr(R.string.bluetooth_connected), 2600L
             )
             12 -> onNotificationReceived(
                 syntheticNotif(
-                    IslandProfileType.ALARM_CALENDAR, getString(R.string.app_name_calendar),
-                    getString(R.string.demo_alarm_title), getString(R.string.demo_alarm_body)
+                    IslandProfileType.ALARM_CALENDAR, tr(R.string.app_name_calendar),
+                    tr(R.string.demo_alarm_title), tr(R.string.demo_alarm_body)
                 )
             )
-            13 -> showTransient(IslandProfileType.POWER_SAVE, getString(R.string.power_save_on), "", 2200L)
+            13 -> showTransient(IslandProfileType.POWER_SAVE, tr(R.string.power_save_on), "", 2200L)
         }
     }
 
@@ -3978,9 +4138,9 @@ class DynamicIslandService : Service() {
         val info = when (type) {
             TEST_TYPE_LINE -> NotifInfo(
                 packageName = "jp.naver.line.android",
-                appName = getString(R.string.app_name_line),
-                headline = getString(R.string.test_line_sender),
-                body = getString(R.string.test_line_body),
+                appName = tr(R.string.app_name_line),
+                headline = tr(R.string.test_line_sender),
+                body = tr(R.string.test_line_body),
                 accentColor = IslandColors.LINE,
                 icon = loadPackageIcon("jp.naver.line.android"),
                 pendingIntent = null,
@@ -3991,9 +4151,9 @@ class DynamicIslandService : Service() {
             )
             TEST_TYPE_GENERIC -> NotifInfo(
                 packageName = "com.google.android.apps.messaging",
-                appName = getString(R.string.app_name_sms),
-                headline = getString(R.string.test_sms_sender),
-                body = getString(R.string.test_sms_body),
+                appName = tr(R.string.app_name_sms),
+                headline = tr(R.string.test_sms_sender),
+                body = tr(R.string.test_sms_body),
                 accentColor = null,
                 icon = loadPackageIcon("com.google.android.apps.messaging"),
                 pendingIntent = null,
@@ -4001,9 +4161,9 @@ class DynamicIslandService : Service() {
             )
             else -> NotifInfo(
                 packageName = "com.kakao.talk",
-                appName = getString(R.string.app_name_kakao),
-                headline = getString(R.string.test_kakao_sender),
-                body = getString(R.string.test_kakao_body),
+                appName = tr(R.string.app_name_kakao),
+                headline = tr(R.string.test_kakao_sender),
+                body = tr(R.string.test_kakao_body),
                 accentColor = IslandColors.KAKAO,
                 icon = loadPackageIcon("com.kakao.talk"),
                 pendingIntent = null,
@@ -4028,13 +4188,13 @@ class DynamicIslandService : Service() {
 
     private fun createNotificationChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
-        if (nm.getNotificationChannel(NOTIFICATION_CHANNEL_ID) != null) return
+        // v1.3.9: 언어 변경 후 서비스가 재시작돼도 채널 이름·설명이 새 언어로 갱신되도록 항상 호출합니다.
         val channel = NotificationChannel(
             NOTIFICATION_CHANNEL_ID,
-            getString(R.string.channel_service_name),
+            tr(R.string.channel_service_name),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = getString(R.string.channel_service_desc)
+            description = tr(R.string.channel_service_desc)
             setShowBadge(false)
             setSound(null, null)
             enableVibration(false)
@@ -4053,8 +4213,8 @@ class DynamicIslandService : Service() {
         )
         return Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(R.string.service_notification_title))
-            .setContentText(getString(R.string.service_notification_text))
+            .setContentTitle(tr(R.string.service_notification_title))
+            .setContentText(tr(R.string.service_notification_text))
             .setContentIntent(pi)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

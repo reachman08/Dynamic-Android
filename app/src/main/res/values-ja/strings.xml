@@ -170,7 +170,7 @@
     <string name="video_diag_placeholder">検出: —</string>
     <!-- v1.3.6: 形・枠線の太さ・展開アニメーション -->
     <string name="notif_size_group_label">通知カードの厚さ・サイズ調整</string>
-    <string name="notif_size_group_hint">プリセットを押すかスライダーを動かすと、サンプルのKakaoTalk通知がすぐ表示され、見ながら調整できます。極薄はアプリ名・時刻を隠して1行表示になります。</string>
+    <string name="notif_size_group_hint">プリセットを押すかスライダーを動かすと、サンプルのKakaoTalk通知がすぐ表示され、見ながら調整できます。極薄はアプリ名・時刻を隠して1行表示になります。音楽プレーヤーのカードも同じサイズなので「音楽プレビュー」ですぐ確認できます。</string>
     <string name="notif_preset_slim">極薄</string>
     <string name="notif_preset_default">標準</string>
     <string name="notif_preset_large">大きめ</string>
@@ -333,4 +333,27 @@
     <string name="auto_peek_usage_granted">使用状況アクセス：許可済み — アプリ切り替え検知が動作中。</string>
     <string name="auto_peek_usage_needed">使用状況アクセス：必要 · タップして許可</string>
     <string name="auto_peek_wake_zone_cd">ダイナミックアイランドを呼び出す</string>
+
+    <!-- v1.3.9: アプリ内言語選択（システム自動＋8言語）・音楽プレビュー -->
+    <string name="section_language">🌐 言語</string>
+    <string name="language_hint">アプリとピルオーバーレイに使う言語を選びます。「システム自動」はスマートフォンの言語に従います。</string>
+    <string name="language_button">🌐 言語: %1$s ▾</string>
+    <string name="language_dialog_title">言語を選択</string>
+    <string name="lang_system">システム自動</string>
+    <string name="lang_ko">한국어</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_fil">Filipino</string>
+    <string name="lang_my">မြန်မာ</string>
+    <string name="lang_vi">Tiếng Việt</string>
+    <string name="lang_ru">Русский</string>
+    <string name="lang_es">Español</string>
+    <string name="btn_music_preview">音楽プレビュー</string>
+    <string name="btn_language_update">言語リストを更新</string>
+    <string name="language_pack_status">言語パック: v%1$d · %2$d言語</string>
+    <string name="language_pack_none">リモート言語パックなし · 内蔵 %1$d言語</string>
+    <string name="language_pack_updating">GitHubで言語リストを確認中…</string>
+    <string name="language_pack_latest">言語リストは最新です (v%1$d · %2$d言語)</string>
+    <string name="language_pack_updated">言語パック v%1$d 更新完了 · %2$d言語</string>
+    <string name="language_pack_failed">言語リストの確認に失敗: %1$s</string>
 </resources>

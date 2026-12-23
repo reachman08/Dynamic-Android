@@ -170,7 +170,7 @@
     <string name="video_diag_placeholder">감지 상태: —</string>
     <!-- v1.3.6: 모양 · 테두리 · 확장 애니메이션 -->
     <string name="notif_size_group_label">알림창 두께 · 크기 자유 조절</string>
-    <string name="notif_size_group_hint">프리셋을 누르거나 슬라이더를 움직이면 샘플 카카오톡 알림창이 바로 떠서 눈으로 보며 맞출 수 있어요. 초슬림은 앱 이름·시간을 숨기고 한 줄로 보여요.</string>
+    <string name="notif_size_group_hint">프리셋을 누르거나 슬라이더를 움직이면 샘플 카카오톡 알림창이 바로 떠서 눈으로 보며 맞출 수 있어요. 초슬림은 앱 이름·시간을 숨기고 한 줄로 보여요. 음악 플레이어 카드도 같은 크기를 쓰니 ‘음악 미리보기’로 바로 확인해 보세요.</string>
     <string name="notif_preset_slim">초슬림</string>
     <string name="notif_preset_default">기본</string>
     <string name="notif_preset_large">큼직</string>
@@ -333,4 +333,27 @@
     <string name="auto_peek_usage_granted">사용 정보 접근: 허용됨 — 앱 전환 감지가 작동해요.</string>
     <string name="auto_peek_usage_needed">사용 정보 접근: 필요 · 눌러서 허용</string>
     <string name="auto_peek_wake_zone_cd">다이나믹 아일랜드 깨우기</string>
+
+    <!-- v1.3.9: 인앱 언어 선택 (시스템 자동 + 8개 언어) · 음악 미리보기 -->
+    <string name="section_language">🌐 언어</string>
+    <string name="language_hint">앱과 알약 오버레이에 사용할 언어를 고릅니다. ‘시스템 자동’은 휴대폰 언어를 따릅니다.</string>
+    <string name="language_button">🌐 언어: %1$s ▾</string>
+    <string name="language_dialog_title">언어 선택</string>
+    <string name="lang_system">시스템 자동</string>
+    <string name="lang_ko">한국어</string>
+    <string name="lang_en">English</string>
+    <string name="lang_ja">日本語</string>
+    <string name="lang_fil">Filipino</string>
+    <string name="lang_my">မြန်မာ</string>
+    <string name="lang_vi">Tiếng Việt</string>
+    <string name="lang_ru">Русский</string>
+    <string name="lang_es">Español</string>
+    <string name="btn_music_preview">음악 미리보기</string>
+    <string name="btn_language_update">언어 목록 업데이트</string>
+    <string name="language_pack_status">언어 팩: v%1$d · %2$d개 언어</string>
+    <string name="language_pack_none">원격 언어 팩 없음 · 내장 %1$d개 언어</string>
+    <string name="language_pack_updating">GitHub에서 언어 목록 확인 중…</string>
+    <string name="language_pack_latest">언어 목록이 최신입니다 (v%1$d · %2$d개 언어)</string>
+    <string name="language_pack_updated">언어 팩 v%1$d 업데이트 완료 · %2$d개 언어</string>
+    <string name="language_pack_failed">언어 목록 확인 실패: %1$s</string>
 </resources>

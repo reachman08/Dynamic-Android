@@ -149,6 +149,13 @@ class IslandPrefs(context: Context) {
 
     // ---------------------------------------------------------------- v1.3.8 스마트 감지 센서 (Auto-Peek)
 
+    // ---------------------------------------------------------------- v1.3.9 인앱 언어 선택
+
+    /** v1.3.9: 앱 언어 선택 (system + 내장 8개 언어, 원격 언어 팩 코드 포함, 기본 "system" = 기기 언어 자동). */
+    var appLanguage: String
+        get() = AppLocaleBook.resolveTag(prefs.getString(KEY_APP_LANGUAGE, AppLocaleBook.TAG_SYSTEM))
+        set(value) = prefs.edit().putString(KEY_APP_LANGUAGE, AppLocaleBook.resolveTag(value)).apply()
+
     /** v1.3.8: 스마트 감지 센서 마스터 스위치 (기본 ON). 평소엔 숨어 있다가 감지 순간에만 N초 등장. */
     var autoPeekEnabled: Boolean
         get() = prefs.getBoolean(KEY_AUTO_PEEK_ENABLED, true)
@@ -475,6 +482,9 @@ class IslandPrefs(context: Context) {
         private const val KEY_NOTIF_WIDTH = "notif_card_width_pct"
         const val KEY_NOTIF_HEIGHT_NAME = "notif_card_height_dp"
         const val KEY_NOTIF_WIDTH_NAME = "notif_card_width_pct"
+        // v1.3.9 인앱 언어 선택
+        private const val KEY_APP_LANGUAGE = "app_language"
+        const val KEY_APP_LANGUAGE_NAME = "app_language"
         // v1.3.8 스마트 감지 센서 (Auto-Peek)
         private const val KEY_AUTO_PEEK_ENABLED = "auto_peek_enabled"
         private const val KEY_AUTO_PEEK_TIMEOUT = "auto_peek_timeout_sec"
