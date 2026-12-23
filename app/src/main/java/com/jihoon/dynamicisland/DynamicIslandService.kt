@@ -915,7 +915,7 @@ class DynamicIslandService : Service() {
             else -> Cat.COMPACT
         }
 
-        applyContentSizes(mode, notifProfile, notifSpec, displayProfile)
+        applyContentSizes(mode, notifProfile, notifSpec, displayProfile, lowBattery)
 
         val cornerScale = prefs.cornerRadiusPct / 100f
         var targetW: Float
@@ -1283,13 +1283,31 @@ class DynamicIslandService : Service() {
         mode: Mode,
         notifProfile: IslandProfileType,
         notifSpec: IslandMorphSpec,
-        displayProfile: IslandProfileType
+        displayProfile: IslandProfileType,
+        lowBattery: Boolean = false
     ) {
-        val pillW = max(1, dp(prefs.effectivePillWidthDp))
-        val pillH = max(1, dp(prefs.pillHeightDp))
+        // v1.3.4: 컴팩트 프레임은 프로필 사양(compactWidthDp/compactHeightDp)을 쓰는 경우가 있어
+        // (배터리 98×32dp, 내비 168×28dp, 타이머 64×64dp, 전송 60×60dp 등) 내용 박스도 실제 그려지는
+        // 프레임과 같은 크기로 맞춥니다. 사용자 알약 크기(예: 99×20dp)로 두면 내용이 프레임 위쪽에 붙고
+        // 빈 가중치 라벨이 내용을 오른쪽으로 밀어 정중앙이 어긋났습니다.
+        val compactSpec = IslandMorphProfiles.spec(displayProfile, lowBattery)
+        val compactW = if (compactSpec.compactWidthDp > 0f) {
+            max(1, dpF(compactSpec.compactWidthDp).toInt())
+        } else {
+            max(1, dp(prefs.effectivePillWidthDp))
+        }
+        val compactH = if (compactSpec.compactHeightDp > 0f) {
+            max(1, dpF(compactSpec.compactHeightDp).toInt())
+        } else {
+            max(1, dp(prefs.pillHeightDp))
+        }
         val barWDp = verticalBarTargetDp(displayProfile)
         val barW = max(1, dpF(barWDp).toInt())
-        val barH = max(1, edgeBarHeightPx().toInt())
+        // v1.3.4: 세로 엣지 원형(전송·타이머)·정사각(시스템 이벤트) 프레임은 높이도 폭과 같습니다.
+        val barSquare = displayProfile == IslandProfileType.TRANSFER ||
+            displayProfile == IslandProfileType.TIMER ||
+            displayProfile == IslandProfileType.SYSTEM_EVENT
+        val barH = if (barSquare) barW else max(1, edgeBarHeightPx().toInt())
         val mediaW = max(1, expandedWidthPx(IslandProfileType.MUSIC).toInt())
         val mediaH = max(1, dpF(MEDIA_CARD_HEIGHT_DP).toInt())
         val notifW = max(1, expandedWidthPx(notifProfile).toInt())
@@ -1297,7 +1315,7 @@ class DynamicIslandService : Service() {
         val batW = max(1, expandedWidthPx(displayProfile).toInt())
         val batH = max(1, dpF(BATTERY_CARD_HEIGHT_DP).toInt())
         val align = edgeAlignForContent()
-        applyContentSize(compactContent, pillW, pillH, 0)
+        applyContentSize(compactContent, compactW, compactH, 0)
         // v1.3.1: 엣지 바는 왼/오른쪽 가장자리에 붙고, 최소 터치 폭만큼 넓은 창 안에서 같은 가장자리에 정렬
         applyContentSize(verticalCompact, barW, barH, align)
         applyVerticalContentScale(barW, barH, barWDp)
@@ -2356,6 +2374,8 @@ class DynamicIslandService : Service() {
             label.setTextColor(Color.WHITE)
             label.textSize = 12f
         }
+        // v1.3.4: 충전 모드가 아니면 기본 패딩(4/7dp)과 wrap_content 그룹으로 되돌립니다.
+        setChargingGroupCentered(false)
         compactPercent?.setTextColor(getColor(R.color.ok))
         stopBolt()
         chargingPercentAnimator?.cancel()
@@ -2379,6 +2399,10 @@ class DynamicIslandService : Service() {
                     compactPercent?.text = "${lowBatteryLevel ?: 0}%"
                     compactPercent?.setTextColor(0xFFFF453A.toInt())
                 } else {
+                    // v1.3.4: ⚡ 63% 를 알약 프레임 정확한 정중앙에 — 빈 가중치 라벨(INVISIBLE)이 그룹을
+                    // 오른쪽으로 밀지 않도록 GONE, 좌우 패딩 0 + 그룹 match_parent·center 로 배치합니다.
+                    compactLabel?.visibility = View.GONE
+                    setChargingGroupCentered(true)
                     compactChargingGroup?.visibility = View.VISIBLE
                     compactBolt?.visibility = View.VISIBLE
                     val level = chargingLevel ?: 0
@@ -2450,6 +2474,30 @@ class DynamicIslandService : Service() {
                     text = label
                 }
             }
+        }
+    }
+
+    /**
+     * v1.3.4: 가로 충전 알약의 ⚡ + % 그룹을 프레임 정중앙에 놓을지 설정합니다.
+     * centered=true 이면 내용 박스 좌우 패딩 0 + 그룹 match_parent·center,
+     * false 이면 기존 기본 패딩(4/7dp) + wrap_content 그룹으로 되돌립니다.
+     */
+    private fun setChargingGroupCentered(centered: Boolean) {
+        val content = compactContent ?: return
+        val ps = if (centered) 0 else dp(4)
+        val pe = if (centered) 0 else dp(7)
+        if (content.paddingStart != ps || content.paddingEnd != pe) {
+            content.setPadding(ps, 0, pe, 0)
+        }
+        val group = compactChargingGroup ?: return
+        val lp = group.layoutParams as? LinearLayout.LayoutParams ?: return
+        val w = if (centered) LinearLayout.LayoutParams.MATCH_PARENT else LinearLayout.LayoutParams.WRAP_CONTENT
+        val h = LinearLayout.LayoutParams.MATCH_PARENT
+        if (lp.width != w || lp.height != h || lp.gravity != Gravity.CENTER) {
+            lp.width = w
+            lp.height = h
+            lp.gravity = Gravity.CENTER
+            group.layoutParams = lp
         }
     }
 

@@ -2,11 +2,20 @@
 
 안드로이드 폰 화면에 **다이나믹 아일랜드 스타일 알약**을 띄워, 음악·알림·충전·통화·전송·타이머 같은 상태를 보여 주는 앱입니다.
 **카메라 펀치홀 고정을 탈피해 화면 어디든 자유롭게 배치**할 수 있고, **영상 시청 중에는 자동으로 숨겨** 시야를 가리지 않습니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.3** / versionCode 8)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.4** / versionCode 9)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
 - 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 모든 문자열 키 100% 동기화
+
+---
+
+## v1.3.4 주요 변경 — 가로 충전 알약 ⚡ 63% 정중앙 정렬
+
+사용자 요청: "배터리 숫자와 퍼센트가 정중앙이 아니다" (자유 배치 → 화면 중앙에서 충전 알약 표시 시)
+
+- **원인 1 (위로 붙음)**: `compactContent` 크기를 사용자 알약 크기(예: 99×20dp)로 잡았는데, 충전(BATTERY) 알약 프레임은 프로필 사양 **98×32dp** 이라 내용 박스가 프레임 위쪽에 붙어 있었습니다. 이제 내용 박스 크기를 실제 그려지는 프레임 사양(`compactWidthDp × compactHeightDp`)과 일치시켜 세로 정중앙에 놓입니다. 내비게이션(168×28dp)·타이머(64×64dp)·전송(60×60dp)·시스템 이벤트(56×56dp) 등 사양 크기를 쓰는 다른 컴팩트 프로필과, 세로 엣지의 원형(전송·타이머)·정사각(시스템 이벤트) 프레임 높이도 함께 바로잡았습니다.
+- **원인 2 (오른쪽 치우침)**: `compactLabel` 이 `INVISIBLE`(가중치 1) 상태라 빈 공간을 차지하며 `compactChargingGroup` 을 오른쪽 끝(`paddingEnd 7dp`)으로 밀었고, `compactPercent` 는 40dp 고정폭에 왼쪽 정렬이라 숫자 길이에 따라 시각적 중심이 달라졌습니다. 충전 모드에서는 라벨을 `GONE` 으로, 내용 박스 좌우 패딩 0dp, `compactChargingGroup` 을 `match_parent` + `gravity="center"`, `compactPercent` 를 `wrap_content` + `gravity="center"` + `includeFontPadding="false"` 로 바꿔 `⚡ 63%` 가 프레임의 정확한 정중앙에 놓입니다.
 
 ---
 

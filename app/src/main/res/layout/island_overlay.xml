@@ -52,9 +52,10 @@
                 android:layout_width="30dp"
                 android:layout_height="12dp" />
 
+            <!-- v1.3.4: 충전 알약 ⚡ + % — 그룹이 내용 박스 전체를 채우고 프레임 정중앙에 배치 -->
             <LinearLayout
                 android:id="@+id/compactChargingGroup"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:orientation="horizontal"
                 android:gravity="center"
@@ -69,11 +70,12 @@
 
                 <TextView
                     android:id="@+id/compactPercent"
-                    android:layout_width="40dp"
-                    android:layout_height="18dp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
                     android:layout_marginStart="3dp"
                     android:includeFontPadding="false"
-                    android:gravity="center_vertical|start"
+                    android:gravity="center"
+                    android:singleLine="true"
                     android:textColor="@color/ok"
                     android:textSize="13sp"
                     android:textStyle="bold" />

@@ -1,10 +1,10 @@
 {
-  "latestVersionCode": 8,
-  "latestVersionName": "1.3.3",
+  "latestVersionCode": 9,
+  "latestVersionName": "1.3.4",
   "apkUrl": "https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk",
-  "sha256": "4096a9065d68ab756356dac2e79f0f0872d4d2212c4b16d1e358cd216163bd3e",
-  "releasedAt": "2026-12-23T14:40:00+09:00",
-  "notes_ko": "① 대기 중에는 검정 알약 배경 없이 캐릭터 아이콘만 화면에 단독으로 떠요 (배경 없이 아이콘만 표시, 기본 ON)\n② 아이콘 단독 크기 슬라이더 22~56dp (기본 34dp)\n③ 밝은 배경화면에서도 또렷하게 보이는 은은한 검정 그림자 (밝은 배경용 그림자, 기본 ON)\n④ 최소 44dp 투명 터치 영역 — 톡 누르면 카드가 펼쳐지고, 0.38초 길게 눌러 어디든 이동\n⑤ 아이콘 위치에서 블랙 다이나믹 아일랜드 카드가 120Hz로 솟아오르고, 끝나면 배경이 스르륵 사라지며 아이콘만 남아요\n⑥ GitHub 캐릭터 팩 v3 모노크롬 30종 (스마트폰·폴더폰·노트북·카메라·모래시계·전구·우산 등)\n⑦ 클래식 알약을 고르면 예전처럼 검정 알약 그대로",
-  "notes_en": "1) In idle, the black pill background disappears and only the character icon floats on screen (Show icon only, on by default)\n2) Icon-only size slider 22–56 dp (default 34 dp)\n3) A subtle dark drop shadow keeps the icon readable on bright wallpapers (on by default)\n4) At least a 44 dp transparent touch target — tap to pop the card, long-press 0.38 s to drag anywhere\n5) The black Dynamic Island card rises out of the icon position at 120 Hz, then the background melts away leaving just the icon\n6) GitHub character pack v3 with 30 monochrome icons (smartphone, flip phone, laptop, camera, hourglass, bulb, umbrella and more)\n7) Pick the classic pill to keep the original black pill",
-  "notes_ja": "① 待機中は黒いピルの背景が消え、キャラクターのアイコンだけが画面に単独で浮かびます（背景なしでアイコンだけ表示・初期値オン）\n② アイコン単体サイズのスライダー 22〜56dp（初期値 34dp）\n③ 明るい壁紙でも見やすい控えめな黒い影（明るい背景用の影・初期値オン）\n④ 最小 44dp の透明タッチ領域 — タップでカードが開き、0.38秒の長押しでどこへでも移動\n⑤ アイコンの位置から黒いダイナミックアイランドのカードが 120Hz で立ち上がり、終わると背景がすっと消えてアイコンだけが残ります\n⑥ GitHub キャラクターパック v3 モノクロ 30 種（スマホ・折りたたみ・ノートPC・カメラ・砂時計・電球・傘など）\n⑦ クラシックピルを選ぶと従来どおり黒いピルのまま"
+  "sha256": "1e0f90d6734214fe393bc0a9ee08766b06e26cd187b497ef6ac73d2ffe8f0d34",
+  "releasedAt": "2026-12-23T15:05:00+09:00",
+  "notes_ko": "① 가로 충전 알약의 ⚡ 63% 숫자가 위쪽에 붙어 있던 문제를 고쳤어요 — 이제 알약 프레임 정확한 세로 정중앙에 놓여요\n② ⚡와 %가 오른쪽으로 치우치던 문제도 고쳤어요 — 숫자 길이와 관계없이 항상 가로 정중앙에 놓여요\n③ 충전 알약·내비게이션·타이머·전송 등 모양이 고정된 모든 컴팩트 알약의 내용 박스를 실제 프레임 크기에 맞춰 정렬을 바로잡았어요",
+  "notes_en": "1) Fixed the charging pill where ⚡ 63% sat too high — it is now exactly vertically centered in the pill frame\n2) Fixed the bolt and percent being pushed to the right — they now stay horizontally centered regardless of the number of digits\n3) Content boxes of all fixed-shape compact pills (charging, navigation, timer, transfer, etc.) now match their actual frame size for correct centering",
+  "notes_ja": "① 横向きの充電ピルで ⚡ 63% が上に寄っていた問題を修正しました — ピルのフレームの正確な上下中央に配置されます\n② ⚡ と % が右に寄っていた問題も修正しました — 桁数に関係なく常に左右中央に配置されます\n③ 充電・ナビ・タイマー・転送など、サイズ固定のコンパクトピルすべてで内容ボックスを実際のフレームサイズに合わせ整列を修正しました"
 }
