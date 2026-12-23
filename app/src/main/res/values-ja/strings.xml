@@ -156,7 +156,22 @@
     <string name="pref_auto_hide_landscape_desc">スマホが横向きになったとき（全画面動画・ゲーム）にピルを隠します。音楽アプリだけ再生中のときは隠しません。</string>
     <string name="pref_video_hide_notifications">動画中は通知も一緒に隠す</string>
     <string name="pref_video_hide_notifications_desc">オフにすると、動画視聴中でも電話・メッセージ・チャットの通知カードは表示されます。</string>
-    <string name="video_apps_note">対応動画アプリ：YouTube・ショート・Netflix・Disney+・Prime Video・TikTok・Instagram・Twitch・Coupang Play・Wavve・Tving・Watcha・Abema・U-NEXT・VLC・MX Player・Samsung Video</string>
+    <string name="video_apps_note">対応動画アプリ：YouTube・ショート・Netflix・Disney+・Prime Video・TikTok・Instagram・Twitch・Coupang Play・Wavve・Tving・Watcha・Abema・U-NEXT・VLC・MX Player・XPlayer・nPlayer・MPV・Kodi・Nova・Samsung Video・ギャラリー動画。パッケージ名やアプリ名に video・player・movie・cinema・film・tube などが含まれるアプリも自動で検出します。</string>
+    <!-- v1.3.5: 動画非表示の検出レイヤー -->
+    <string name="pref_video_usage_detect">精密検出（使用状況へのアクセス）</string>
+    <string name="pref_video_usage_detect_desc">システム設定で「使用状況へのアクセス」を許可すると、画面に表示中の動画専用アプリはミュートや縦向きでも確実に隠します（XPlayer などのローカルプレイヤーを含む）。ギャラリー・SNS アプリは実際の再生信号があるときだけ隠します。権限がない場合はメディアセッション・通知・横向きモードの検出で代用します。</string>
+    <string name="video_usage_status_granted">許可済み — 前面の動画プレイヤーまで確実に隠します</string>
+    <string name="video_usage_status_needed">タップしてシステム設定で「使用状況へのアクセス」を許可してください</string>
+    <string name="video_usage_status_off">オフ — メディアセッション・通知検出で動作します</string>
+    <string name="toast_usage_access_needed">開いたリストで「使用状況へのアクセス」を許可してください。</string>
+    <string name="pref_video_manage_apps">非表示アプリの直接管理</string>
+    <string name="video_apps_manage_status">常に非表示 %1$d件 · 常に表示 %2$d件</string>
+    <string name="video_apps_dialog_title">非表示アプリの直接管理</string>
+    <string name="video_apps_dialog_hint">選んだモードでチェックしたアプリを、常に非表示または常に表示します。「常に表示」が最も優先されます。</string>
+    <string name="video_apps_mode_hide">常に非表示</string>
+    <string name="video_apps_mode_show">非表示にしない</string>
+    <string name="video_apps_list_hint">チェックしたアプリが選択中のリストに追加されます。</string>
+    <string name="video_apps_empty">該当するアプリがありません</string>
 
     <!-- v1.3.0: プロフィールラベル -->
     <string name="call_incoming_body">着信</string>

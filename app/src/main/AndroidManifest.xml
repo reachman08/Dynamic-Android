@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 다른 앱 위에 다이나믹 아일랜드 알약을 띄우기 위한 권한 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -12,6 +13,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- v1.3.2: 인앱 업데이트 APK 설치 요청 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- v1.3.5: 선택(opt-in) '사용 정보 접근' — 사용자가 설정에서 허용한 경우에만 포그라운드 영상 앱을 감지 -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Android 11+ 패키지 가시성: 앱 아이콘/이름을 읽어 알림 배지에 표시 -->
     <queries>

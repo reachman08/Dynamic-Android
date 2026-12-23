@@ -156,7 +156,22 @@
     <string name="pref_auto_hide_landscape_desc">Hides the pill when the phone is rotated to landscape (full-screen video or games). Stays visible when only a music app is playing.</string>
     <string name="pref_video_hide_notifications">Also hide notifications during video</string>
     <string name="pref_video_hide_notifications_desc">When off, call, message and chat notifications still appear during video.</string>
-    <string name="video_apps_note">Supported video apps: YouTube, Shorts, Netflix, Disney+, Prime Video, TikTok, Instagram, Twitch, Coupang Play, Wavve, Tving, Watcha, Abema, U-NEXT, VLC, MX Player, Samsung Video</string>
+    <string name="video_apps_note">Supported video apps: YouTube, Shorts, Netflix, Disney+, Prime Video, TikTok, Instagram, Twitch, Coupang Play, Wavve, Tving, Watcha, Abema, U-NEXT, VLC, MX Player, XPlayer, nPlayer, MPV, Kodi, Nova, Samsung Video, Gallery videos. Apps with video/player/movie/cinema/film/tube in the package or name are detected automatically too.</string>
+    <!-- v1.3.5: video hide detection layers -->
+    <string name="pref_video_usage_detect">Precise detection (Usage access)</string>
+    <string name="pref_video_usage_detect_desc">If you allow Usage access in system settings, any video-only app in the foreground is hidden even when muted or in portrait (e.g. XPlayer local player). Galleries and SNS apps still need an actual playback signal. Without this permission the app falls back to media session, notification and rotation detection.</string>
+    <string name="video_usage_status_granted">Allowed — foreground video players are hidden reliably</string>
+    <string name="video_usage_status_needed">Tap to allow \'Usage access\' in system settings</string>
+    <string name="video_usage_status_off">Off — using media session and notification detection</string>
+    <string name="toast_usage_access_needed">Please allow Usage access in the list that opens.</string>
+    <string name="pref_video_manage_apps">Manage hidden apps</string>
+    <string name="video_apps_manage_status">Always hide %1$d · Always show %2$d</string>
+    <string name="video_apps_dialog_title">Manage hidden apps</string>
+    <string name="video_apps_dialog_hint">Checked apps are always hidden in the chosen mode. Always show wins over everything.</string>
+    <string name="video_apps_mode_hide">Always hide</string>
+    <string name="video_apps_mode_show">Never hide</string>
+    <string name="video_apps_list_hint">Checked apps are added to the selected list.</string>
+    <string name="video_apps_empty">No apps found</string>
 
     <!-- v1.3.0: Profile labels -->
     <string name="call_incoming_body">Incoming call</string>

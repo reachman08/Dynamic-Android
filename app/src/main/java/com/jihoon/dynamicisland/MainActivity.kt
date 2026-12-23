@@ -3,6 +3,7 @@ package com.jihoon.dynamicisland
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
@@ -15,6 +16,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -86,6 +88,11 @@ class MainActivity : Activity() {
     private lateinit var switchAutoHideVideo: Switch
     private lateinit var switchAutoHideLandscape: Switch
     private lateinit var switchVideoHideNotifications: Switch
+    // v1.3.5: 영상 숨김 정밀 감지 + 숨김 앱 직접 관리
+    private lateinit var switchVideoUsageDetect: Switch
+    private lateinit var txtVideoUsageStatus: TextView
+    private lateinit var rowManageVideoApps: View
+    private lateinit var txtManageVideoAppsStatus: TextView
     private lateinit var btnTestNotification: TextView
     private lateinit var btnTestCharging: TextView
     private lateinit var btnTestExpand: TextView
@@ -166,6 +173,10 @@ class MainActivity : Activity() {
         switchAutoHideVideo = findViewById(R.id.switchAutoHideVideo)
         switchAutoHideLandscape = findViewById(R.id.switchAutoHideLandscape)
         switchVideoHideNotifications = findViewById(R.id.switchVideoHideNotifications)
+        switchVideoUsageDetect = findViewById(R.id.switchVideoUsageDetect)
+        txtVideoUsageStatus = findViewById(R.id.txtVideoUsageStatus)
+        rowManageVideoApps = findViewById(R.id.rowManageVideoApps)
+        txtManageVideoAppsStatus = findViewById(R.id.txtManageVideoAppsStatus)
         btnTestNotification = findViewById(R.id.btnTestNotification)
         btnTestCharging = findViewById(R.id.btnTestCharging)
         btnTestExpand = findViewById(R.id.btnTestExpand)
@@ -199,6 +210,12 @@ class MainActivity : Activity() {
         rowOverlay.setOnClickListener { openOverlaySettings() }
         rowNotifAccess.setOnClickListener { openNotifSettings() }
         rowManageNotifApps.setOnClickListener { showNotificationAppsDialog() }
+        // v1.3.5
+        switchVideoUsageDetect.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) onVideoUsageDetectToggled(isChecked)
+        }
+        txtVideoUsageStatus.setOnClickListener { openUsageAccessSettings() }
+        rowManageVideoApps.setOnClickListener { showVideoAppsDialog() }
 
         setupSliders()
         buildPresetChips()
@@ -306,6 +323,11 @@ class MainActivity : Activity() {
         remotePack = RemoteCharacterManager.loadCached(this)
         buildCharacterUi()
         refreshUpdateUi()
+        // v1.3.5: 설정에서 '사용 정보 접근'을 허용하고 돌아왔을 수 있으니 감지를 즉시 갱신
+        try {
+            DynamicIslandService.instance?.refreshForegroundDetection()
+        } catch (_: Exception) {
+        }
         if (!updateSilentChecked) {
             updateSilentChecked = true
             checkForUpdate(silent = true)
@@ -664,6 +686,7 @@ class MainActivity : Activity() {
         switchAutoHideVideo.isChecked = prefs.autoHideInVideo
         switchAutoHideLandscape.isChecked = prefs.autoHideInLandscape
         switchVideoHideNotifications.isChecked = prefs.videoHideNotifications
+        switchVideoUsageDetect.isChecked = prefs.videoUsageDetect
         switchIdleAutoDim.isChecked = prefs.idleAutoDim
         switchBorderGlow.isChecked = prefs.borderGlow
         switchCharAnim.isChecked = prefs.characterAnim
@@ -677,6 +700,8 @@ class MainActivity : Activity() {
         refreshPresetChips()
         refreshOrientationChips()
         updateManageNotifAppsStatus()
+        updateVideoUsageUi()
+        updateManageVideoAppsStatus()
     }
 
     // ------------------------------------------------- v1.3.2 캐릭터 · 원격 팩 · 앱 업데이트
@@ -1042,6 +1067,293 @@ class MainActivity : Activity() {
             excluded == 0 -> getString(R.string.notif_apps_status_all)
             else -> getString(R.string.notif_apps_status_excluded, excluded)
         }
+    }
+
+    // ------------------------------------------------- v1.3.5 영상 숨김 정밀 감지 · 숨김 앱 직접 관리
+
+    /** '사용 정보 접근'(PACKAGE_USAGE_STATS) 특수 권한이 허용되어 있는지 */
+    private fun hasUsageAccess(): Boolean {
+        return try {
+            val appOps = getSystemService(AppOpsManager::class.java)
+            val mode = appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                packageName
+            )
+            mode == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun openUsageAccessSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun onVideoUsageDetectToggled(checked: Boolean) {
+        prefs.videoUsageDetect = checked
+        if (checked && !hasUsageAccess()) {
+            Toast.makeText(this, R.string.toast_usage_access_needed, Toast.LENGTH_LONG).show()
+            openUsageAccessSettings()
+        }
+        updateVideoUsageUi()
+        try {
+            DynamicIslandService.instance?.refreshForegroundDetection()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateVideoUsageUi() {
+        val granted = hasUsageAccess()
+        txtVideoUsageStatus.text = when {
+            !prefs.videoUsageDetect -> getString(R.string.video_usage_status_off)
+            granted -> getString(R.string.video_usage_status_granted)
+            else -> getString(R.string.video_usage_status_needed)
+        }
+        txtVideoUsageStatus.setTextColor(
+            if (prefs.videoUsageDetect && granted) getColor(R.color.accent) else getColor(R.color.text_secondary)
+        )
+    }
+
+    private fun updateManageVideoAppsStatus() {
+        txtManageVideoAppsStatus.text = getString(
+            R.string.video_apps_manage_status,
+            prefs.videoHideForcePackages.size,
+            prefs.videoHideExcludePackages.size
+        )
+    }
+
+    /**
+     * v1.3.5: 숨김 앱 직접 관리 다이얼로그.
+     * - 상단 모드 칩 [항상 숨김] / [숨김 제외(항상 표시)]
+     * - 검색 + 설치된 앱 목록 체크박스 → 선택한 목록에 즉시 저장(SharedPreferences)
+     * - 기존 showNotificationAppsDialog 패턴(loadLaunchableApps, ListView+BaseAdapter) 재사용
+     */
+    private fun showVideoAppsDialog() {
+        val apps = loadLaunchableApps()
+        val forceHide: MutableSet<String> = prefs.videoHideForcePackages.toMutableSet()
+        val forceShow: MutableSet<String> = prefs.videoHideExcludePackages.toMutableSet()
+        var modeForceHide = true
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), 0)
+        }
+        root.addView(TextView(this).apply {
+            text = getString(R.string.video_apps_dialog_hint)
+            setTextColor(getColor(R.color.text_secondary))
+            textSize = 12f
+        })
+
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        val chipHide = TextView(this).apply {
+            text = getString(R.string.video_apps_mode_hide)
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+        }
+        val chipShow = TextView(this).apply {
+            text = getString(R.string.video_apps_mode_show)
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            gravity = Gravity.CENTER
+        }
+        chipRow.addView(chipHide)
+        chipRow.addView(chipShow)
+        root.addView(chipRow)
+
+        val searchEdit = EditText(this).apply {
+            hint = getString(R.string.notif_apps_search_hint)
+            setSingleLine(true)
+            setTextColor(getColor(R.color.text_primary))
+            setHintTextColor(getColor(R.color.text_secondary))
+            textSize = 14f
+            background = GradientDrawable().apply {
+                cornerRadius = dpF(12f)
+                setColor(getColor(R.color.row))
+                setStroke(dp(1), getColor(R.color.row_stroke))
+            }
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        root.addView(searchEdit, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+
+        root.addView(TextView(this).apply {
+            text = getString(R.string.video_apps_list_hint)
+            setTextColor(getColor(R.color.text_secondary))
+            textSize = 11f
+            setPadding(0, dp(10), 0, dp(6))
+        })
+
+        var visibleApps: List<InstalledApp> = apps
+        val listView = ListView(this).apply {
+            divider = null
+            dividerHeight = 0
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                minOf(dp(320), (resources.displayMetrics.heightPixels * 0.38f).toInt())
+            )
+        }
+        val adapter = object : BaseAdapter() {
+            override fun getCount(): Int = visibleApps.size
+            override fun getItem(position: Int): Any = visibleApps[position]
+            override fun getItemId(position: Int): Long = visibleApps[position].packageName.hashCode().toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val app = visibleApps[position]
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), dp(8), dp(2), dp(8))
+                }
+                val iconView = ImageView(this@MainActivity).apply {
+                    setImageDrawable(app.icon)
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36))
+                }
+                val texts = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setPadding(dp(12), 0, dp(8), 0)
+                }
+                texts.addView(TextView(this@MainActivity).apply {
+                    text = app.label
+                    setTextColor(getColor(R.color.text_primary))
+                    textSize = 15f
+                })
+                texts.addView(TextView(this@MainActivity).apply {
+                    text = app.packageName
+                    setTextColor(getColor(R.color.text_secondary))
+                    textSize = 11f
+                })
+                val check = CheckBox(this@MainActivity).apply {
+                    isChecked = if (modeForceHide) app.packageName in forceHide else app.packageName in forceShow
+                    setOnCheckedChangeListener { _, checked ->
+                        val pkg = app.packageName
+                        if (modeForceHide) {
+                            if (checked) {
+                                forceHide.add(pkg)
+                                forceShow.remove(pkg)
+                                prefs.setVideoHideExcludePackage(pkg, false)
+                                prefs.setVideoHideForcePackage(pkg, true)
+                            } else {
+                                forceHide.remove(pkg)
+                                prefs.setVideoHideForcePackage(pkg, false)
+                            }
+                        } else {
+                            if (checked) {
+                                forceShow.add(pkg)
+                                forceHide.remove(pkg)
+                                prefs.setVideoHideForcePackage(pkg, false)
+                                prefs.setVideoHideExcludePackage(pkg, true)
+                            } else {
+                                forceShow.remove(pkg)
+                                prefs.setVideoHideExcludePackage(pkg, false)
+                            }
+                        }
+                        updateManageVideoAppsStatus()
+                    }
+                }
+                row.addView(iconView)
+                row.addView(texts)
+                row.addView(check)
+                row.setOnClickListener { check.toggle() }
+                return row
+            }
+        }
+        listView.adapter = adapter
+        root.addView(listView)
+
+        val emptyView = TextView(this).apply {
+            text = getString(R.string.video_apps_empty)
+            setTextColor(getColor(R.color.text_secondary))
+            textSize = 13f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(72)
+            )
+            visibility = View.GONE
+        }
+        root.addView(emptyView)
+
+        fun refreshChips() {
+            val activeChip = if (modeForceHide) chipHide else chipShow
+            val otherChip = if (modeForceHide) chipShow else chipHide
+            activeChip.setTextColor(Color.WHITE)
+            activeChip.background = GradientDrawable().apply {
+                cornerRadius = dpF(100f)
+                setColor(getColor(R.color.accent))
+            }
+            otherChip.setTextColor(getColor(R.color.text_secondary))
+            otherChip.background = GradientDrawable().apply {
+                cornerRadius = dpF(100f)
+                setColor(getColor(R.color.row))
+                setStroke(dp(1), getColor(R.color.row_stroke))
+            }
+        }
+
+        fun applyFilter() {
+            val q = searchEdit.text?.toString()?.trim()?.lowercase().orEmpty()
+            visibleApps = if (q.isEmpty()) apps else apps.filter {
+                it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+            }
+            adapter.notifyDataSetChanged()
+            emptyView.visibility = if (visibleApps.isEmpty()) View.VISIBLE else View.GONE
+            listView.visibility = if (visibleApps.isEmpty()) View.GONE else View.VISIBLE
+        }
+
+        chipHide.setOnClickListener {
+            if (!modeForceHide) {
+                modeForceHide = true
+                refreshChips()
+                adapter.notifyDataSetChanged()
+            }
+        }
+        chipShow.setOnClickListener {
+            if (modeForceHide) {
+                modeForceHide = false
+                refreshChips()
+                adapter.notifyDataSetChanged()
+            }
+        }
+        searchEdit.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                applyFilter()
+            }
+        })
+
+        refreshChips()
+        applyFilter()
+        updateManageVideoAppsStatus()
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.video_apps_dialog_title)
+            .setView(root)
+            .setPositiveButton(R.string.btn_close, null)
+            .setOnDismissListener {
+                updateManageVideoAppsStatus()
+                try {
+                    DynamicIslandService.instance?.refreshForegroundDetection()
+                } catch (_: Exception) {
+                }
+            }
+            .show()
     }
 
     /** 런처에 보이는(설치된) 앱 목록을 읽어옵니다. (Android 11+ <queries> 덕분에 별도 권한 불필요) */

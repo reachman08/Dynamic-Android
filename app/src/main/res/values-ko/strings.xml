@@ -156,7 +156,22 @@
     <string name="pref_auto_hide_landscape_desc">폰이 가로로 돌아가면(전체화면 영상·게임) 알약을 숨겨요. 음악 앱만 재생 중일 때는 숨기지 않아요.</string>
     <string name="pref_video_hide_notifications">영상 중 알림도 함께 숨기기</string>
     <string name="pref_video_hide_notifications_desc">끄면 영상 시청 중에도 전화·문자·카톡 알림 카드는 보여요.</string>
-    <string name="video_apps_note">지원 영상 앱: YouTube·Shorts·Netflix·Disney+·Prime Video·TikTok·Instagram·Twitch·Coupang Play·Wavve·Tving·Watcha·Abema·U-NEXT·VLC·MX Player·Samsung Video</string>
+    <string name="video_apps_note">지원 영상 앱: YouTube·Shorts·Netflix·Disney+·Prime Video·TikTok·Instagram·Twitch·Coupang Play·Wavve·Tving·Watcha·Abema·U-NEXT·VLC·MX Player·XPlayer·nPlayer·MPV·Kodi·Nova·Samsung Video·갤러리 동영상. 패키지명이나 앱 이름에 video·player·movie·cinema·film·tube 등이 들어 있는 앱도 자동으로 감지해요.</string>
+    <!-- v1.3.5: 영상 숨김 감지 계층 -->
+    <string name="pref_video_usage_detect">정밀 감지 (사용 정보 접근)</string>
+    <string name="pref_video_usage_detect_desc">시스템 설정에서 \'사용 정보 접근\'을 허용하면, 화면에 떠 있는 영상 전용 앱은 음소거이거나 세로여도 확실히 숨겨요(XPlayer 같은 로컬 플레이어 포함). 갤러리·SNS 앱은 실제 재생 신호가 있을 때만 숨겨요. 권한이 없으면 미디어 세션·알림·가로 모드 감지로 자동 대체해요.</string>
+    <string name="video_usage_status_granted">허용됨 — 포그라운드 영상 플레이어까지 확실히 숨겨요</string>
+    <string name="video_usage_status_needed">눌러서 시스템 설정에서 \'사용 정보 접근\'을 허용해 주세요</string>
+    <string name="video_usage_status_off">꺼짐 — 미디어 세션·알림 감지로 동작해요</string>
+    <string name="toast_usage_access_needed">열리는 목록에서 \'사용 정보 접근\'을 허용해 주세요.</string>
+    <string name="pref_video_manage_apps">숨김 앱 직접 관리</string>
+    <string name="video_apps_manage_status">항상 숨김 %1$d개 · 항상 표시 %2$d개</string>
+    <string name="video_apps_dialog_title">숨김 앱 직접 관리</string>
+    <string name="video_apps_dialog_hint">선택한 모드에서 체크한 앱은 항상 숨기거나 항상 표시해요. 항상 표시가 가장 우선이에요.</string>
+    <string name="video_apps_mode_hide">항상 숨김</string>
+    <string name="video_apps_mode_show">숨김 제외</string>
+    <string name="video_apps_list_hint">체크한 앱이 선택한 목록에 추가돼요.</string>
+    <string name="video_apps_empty">찾는 앱이 없어요</string>
 
     <!-- v1.3.0: 프로필 라벨 -->
     <string name="call_incoming_body">수신 전화</string>

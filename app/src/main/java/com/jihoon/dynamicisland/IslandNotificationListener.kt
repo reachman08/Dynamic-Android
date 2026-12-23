@@ -342,13 +342,21 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     /**
-     * v1.3.0: 영상 재생 자동 숨김 판단용 재생 상태 요약.
-     * 활성 MediaSession 중 PLAYING/BUFFERING 인 세션의 패키지를 영상 앱 / 음악 전용 앱으로 분류해 서비스에 알립니다.
+     * v1.3.5: 영상 재생 자동 숨김 판단용 재생 상태 요약.
+     *
+     * 다층 감지:
+     *  L3 — 활성 MediaSession 중 PLAYING/BUFFERING 세션의 패키지를 [VideoAppClassifier]로 분류
+     *       (정적 목록 + 키워드 휴리스틱 + 사용자 지정). MediaSession 상태는 볼륨(음소거)·화면 방향과 무관하므로
+     *       음소거된 세로 영상(XPlayer 등)도 잡힙니다.
+     *  L4 — MediaSession 을 등록하지 않는 로컬 플레이어를 위해, 활성 알림의 EXTRA_MEDIA_SESSION 토큰으로
+     *       MediaController 를 만들거나 재생류 알림 + Pause 류 액션 제목으로 재생 중을 확인합니다.
      */
     private fun publishPlaybackPresence() {
-        var playingCount = 0
-        var videoPlaying = false
-        var musicOnlyCount = 0
+        val overrides = videoOverrides()
+        val kindOf: (String) -> VideoAppKind = { pkg ->
+            VideoAppClassifier.classify(pkg, getAppLabel(pkg), overrides)
+        }
+        val sessions = ArrayList<VideoSession>()
         for (c in controllers.values.toList()) {
             val pkg = try {
                 c.packageName
@@ -360,18 +368,88 @@ class IslandNotificationListener : NotificationListenerService() {
             } catch (_: Exception) {
                 null
             }
-            if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
-                playingCount++
-                if (IslandProfiles.isVideoPackage(pkg)) videoPlaying = true
-                if (IslandProfiles.isMusicOnlyPackage(pkg)) musicOnlyCount++
-            }
+            val playing = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+            sessions.add(VideoSession(pkg, playing))
         }
-        val musicOnlyPlaying = playingCount > 0 && musicOnlyCount == playingCount
+        val notifPlaying = notificationPlayingVideoPackages(kindOf)
+        val presence = VideoPlaybackPolicy.computePresence(sessions, notifPlaying, kindOf)
         try {
-            DynamicIslandService.instance?.onPlaybackPresence(videoPlaying, musicOnlyPlaying)
+            DynamicIslandService.instance?.onPlaybackPresence(presence.videoPlaying, presence.musicOnlyPlaying)
         } catch (_: Exception) {
         }
     }
+
+    private fun videoOverrides(): VideoAppOverrides = VideoAppOverrides(
+        forceHide = prefs.videoHideForcePackages,
+        forceShow = prefs.videoHideExcludePackages
+    )
+
+    /**
+     * L4: 지금 떠 있는 알림 중 "영상 앱이 재생 중"임을 보여 주는 패키지 집합.
+     * - EXTRA_MEDIA_SESSION 토큰이 있으면 MediaController 로 실제 재생 상태를 읽습니다(정확).
+     * - 토큰이 없거나 상태를 못 읽으면, 재생류 알림(ongoing/transport/media)이면서 액션 제목이 Pause 류일 때만 인정합니다.
+     *   일시정지 중 남아 있는 알림은 액션이 Play 류이므로 거짓으로 처리됩니다.
+     */
+    private fun notificationPlayingVideoPackages(kindOf: (String) -> VideoAppKind): Set<String> {
+        val list = try {
+            activeNotifications
+        } catch (_: Exception) {
+            null
+        } ?: return emptySet()
+        val out = HashSet<String>()
+        for (sbn in list) {
+            try {
+                if (sbn == null) continue
+                val pkg = sbn.packageName ?: continue
+                if (pkg == packageName) continue
+                if (!VideoAppClassifier.isVideoEvidenceKind(kindOf(pkg))) continue
+                val n = sbn.notification ?: continue
+                if (notificationShowsPlaying(n)) out.add(pkg)
+            } catch (_: Exception) {
+            }
+        }
+        return out
+    }
+
+    private fun notificationShowsPlaying(n: Notification): Boolean {
+        val extras = n.extras ?: Bundle()
+        val token = try {
+            extras.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+        } catch (_: Exception) {
+            null
+        }
+        if (token != null) {
+            val state = try {
+                MediaController(this, token).playbackState?.state
+            } catch (_: Exception) {
+                null
+            }
+            if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) return true
+            if (state == PlaybackState.STATE_PAUSED || state == PlaybackState.STATE_STOPPED) return false
+        }
+        if (!looksLikePlaybackNotification(n, extras, token != null)) return false
+        val actions = n.actions
+        if (actions != null && actions.any { isPauseLikeTitle(it.title) }) return true
+        return false
+    }
+
+    private fun looksLikePlaybackNotification(n: Notification, extras: Bundle, hasToken: Boolean): Boolean {
+        if (hasToken) return true
+        if (n.category == Notification.CATEGORY_TRANSPORT) return true
+        if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return true
+        if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return true
+        return false
+    }
+
+    private fun isPauseLikeTitle(title: CharSequence?): Boolean {
+        val t = normalizeMeta(title?.toString())
+        if (t.isEmpty()) return false
+        return PAUSE_WORDS.any { t.contains(it) }
+    }
+
+    private val PAUSE_WORDS = listOf(
+        "pause", "pausa", "pausar", "일시정지", "一時停止", "暂停", "пауза"
+    )
 
     private fun loadArtwork(md: MediaMetadata?): Bitmap? {
         if (md == null) return null
@@ -412,6 +490,8 @@ class IslandNotificationListener : NotificationListenerService() {
 
             // 0) (v1.1.1) 화면 녹화 추적은 다른 필터보다 먼저 합니다.
             trackRecordingNotification(sb, n)
+            // v1.3.5: 알림 기반 영상 재생 신호(L4) 갱신 — 시스템의 activeNotifications 가 갱신된 뒤 읽도록 잠시 뒤에 실행
+            handler.post { try { publishPlaybackPresence() } catch (_: Exception) {} }
 
             // 1) 자기 자신의 포그라운드 서비스 알림은 무시
             if (pkg == packageName) return
@@ -676,6 +756,8 @@ class IslandNotificationListener : NotificationListenerService() {
             val key = notificationKey(sb)
             val removed = synchronized(recordingKeys) { recordingKeys.remove(key) }
             if (removed) refreshRecordingState()
+            // v1.3.5: 알림이 사라지면 알림 기반 영상 재생 신호도 다시 계산합니다.
+            handler.post { try { publishPlaybackPresence() } catch (_: Exception) {} }
             // v1.3.0: 고정 알림(통화·타이머·내비·전송)이 사라지면 서비스에 알립니다.
             try {
                 DynamicIslandService.instance?.onNotificationRemovedByKey(key)

@@ -231,71 +231,7 @@ object IslandMorphProfiles {
  */
 object IslandProfiles {
 
-    /** 주요 영상 앱 (재생 중이면 알약 숨김) */
-    val VIDEO_PACKAGES: Set<String> = setOf(
-        "com.google.android.youtube",
-        "com.google.android.apps.youtube.kids",
-        "com.google.android.youtube.tv",
-        "com.google.android.youtube.tvkids",
-        "com.google.android.youtube.tvunplugged",
-        "com.google.android.videos",
-        "com.netflix.mediaclient",
-        "com.netflix.ninja",
-        "com.disney.disneyplus",
-        "com.amazon.avod.thirdpartyclient",
-        "com.amazon.avod",
-        "com.primevideo.android",
-        "com.primevideo.android.ftv",
-        "com.zhiliaoapp.musically",
-        "com.zhiliaoapp.musically.go",
-        "com.ss.android.ugc.trill",
-        "com.instagram.android",
-        "com.instagram.lite",
-        "com.instagram.barcelona",
-        "tv.twitch.android.app",
-        "com.coupang.mobile.play",
-        "kr.co.contentwavve.wavve",
-        "com.tving.app",
-        "com.frograms.watcha",
-        "com.abema",
-        "tv.abema",
-        "com.abema.tv",
-        "jp.co.unext.unext",
-        "org.videolan.vlc",
-        "com.mxtech.videoplayer.ad",
-        "com.mxtech.videoplayer.pro",
-        "com.samsung.android.video",
-        "com.android.videoplayer",
-        "com.kmplayer",
-        "com.miui.video",
-        "tv.pluto.android",
-        "com.plexapp.android",
-        "com.huawei.himovie.pm"
-    )
-
-    /** 음악 전용 앱 (화면 위에서 숨기지 않음, 가로 모드에서도 예외) */
-    val MUSIC_ONLY_PACKAGES: Set<String> = setOf(
-        "com.spotify.music",
-        "com.google.android.apps.youtube.music",
-        "com.melon.app",
-        "com.iloen.melon",
-        "com.apple.android.music",
-        "com.amazon.mp3",
-        "com.samsung.android.music",
-        "com.sec.android.app.music",
-        "com.google.android.apps.music",
-        "jp.co.awa",
-        "jp.co.line.music",
-        "com.pandora.android",
-        "com.soundcloud.android",
-        "com.aspiro.tidal",
-        "com.deezer.android",
-        "com.kt.musicgenie",
-        "com.miui.player",
-        "com.oppo.music",
-        "com.coloros.music",
-        "com.huawei.music"
-    )
+    /** v1.3.5: 영상 앱 목록·분류는 VideoAppClassifier 로 이동 (정적 목록 + 키워드 휴리스틱 + 사용자 지정) */
 
     /** 내비게이션/지도 앱 */
     val NAV_PACKAGES: Set<String> = setOf(
@@ -367,8 +303,10 @@ object IslandProfiles {
         NotifBrand.PERPLEXITY
     )
 
-    fun isVideoPackage(pkg: String?): Boolean = pkg != null && pkg in VIDEO_PACKAGES
-    fun isMusicOnlyPackage(pkg: String?): Boolean = pkg != null && pkg in MUSIC_ONLY_PACKAGES
+    fun isVideoPackage(pkg: String?): Boolean =
+        VideoAppClassifier.isVideoEvidenceKind(VideoAppClassifier.classify(pkg))
+    fun isMusicOnlyPackage(pkg: String?): Boolean =
+        VideoAppClassifier.classify(pkg) == VideoAppKind.MUSIC_ONLY
     fun isNavPackage(pkg: String?): Boolean = pkg != null && pkg in NAV_PACKAGES
     fun isCalendarPackage(pkg: String?): Boolean = pkg != null && pkg in CALENDAR_PACKAGES
     fun isTimerPackage(pkg: String?): Boolean = pkg != null && pkg in TIMER_PACKAGES

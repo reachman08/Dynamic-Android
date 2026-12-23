@@ -2,11 +2,28 @@
 
 안드로이드 폰 화면에 **다이나믹 아일랜드 스타일 알약**을 띄워, 음악·알림·충전·통화·전송·타이머 같은 상태를 보여 주는 앱입니다.
 **카메라 펀치홀 고정을 탈피해 화면 어디든 자유롭게 배치**할 수 있고, **영상 시청 중에는 자동으로 숨겨** 시야를 가리지 않습니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.4** / versionCode 9)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.5** / versionCode 10)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
 - 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 모든 문자열 키 100% 동기화
+
+---
+
+## v1.3.5 주요 변경 — 가로·세로·음소거 상관없이 모든 영상 앱(XPlayer 포함) 자동 숨김
+
+사용자 요청: "가로영상 재생이던 세로 영상 재생이던 아일랜드가 사라져야하는데 내 휴대폰에 있는 Xplayer- video 앱에서는 사라지지 않았네. 어떤 영상이던 영상 플레이 앱이던 영상을 볼 때는 아일랜드가 사라지게 만들어"
+
+- **원인**: 영상 앱이 정적 화이트리스트(약 40개)뿐이어서 XPlayer(`video.player.videoplayer`)가 빠져 있었고, 세로 재생이라 가로 모드 조건에도 걸리지 않았으며, 음소거·로컬 플레이어를 잡을 다층 감지가 없었습니다.
+- **L1 정적 목록 확장**: XPlayer, nPlayer, MPV, Kodi, Nova, KMPlayer, 삼성/제조사 비디오, 갤러리 동영상 등 추가.
+- **L2 키워드 휴리스틱**: 패키지명·앱 라벨에 `video/player/movie/cinema/film/vod/tube/gallery/동영상·비디오·영상·動画·映画` 가 있으면 자동 감지(음악·회의·편집·녹화 키워드는 제외). 갤러리·SNS는 재생 신호가 있을 때만 숨김.
+- **L3 MediaSession**: `PLAYING/BUFFERING` 이면 볼륨(음소거)·화면 방향(세로)과 무관하게 숨김. 일시정지하면 즉시 복귀.
+- **L4 알림 보조 감지**: MediaSession을 등록하지 않는 로컬 플레이어를 위해 활성 알림의 `EXTRA_MEDIA_SESSION` 토큰으로 `MediaController` 재생 상태를 읽거나, 재생류 알림 + `Pause/일시정지/一時停止` 액션일 때 재생 중으로 인정.
+- **L7 선택(opt-in) 정밀 감지**: 설정 ⑥ 카드의 **정밀 감지 (사용 정보 접근)** 스위치를 켜고 시스템 설정에서 '사용 정보 접근'을 허용하면, 화면에 떠 있는 영상 전용 앱은 음소거·세로여도 확실히 숨김. 권한이 없으면 L1~L4 + 가로 모드로 자동 폴백.
+- **숨김 앱 직접 관리**: 설정 ⑥ 카드에서 검색 가능한 앱 목록으로 **항상 숨김 / 숨김 제외(항상 표시)** 를 체크해 저장(SharedPreferences). 항상 표시가 최우선.
+- **음악 전용 앱 보호**: Spotify·YouTube Music·Apple Music·Samsung Music·Melon·FLO·Poweramp·AIMP·SoundCloud·Podcast 등은 어떤 조건에서도 숨기지 않음.
+- **JVM 단위 테스트 22개**: `VideoAppClassifierTest`(11) · `VideoPlaybackPolicyTest`(11) — XPlayer·MX·VLC·YouTube·Netflix·TikTok·갤러리 → HIDDEN, 음악 앱 → VISIBLE, 음소거 세로 영상 → HIDDEN, 갤러리 사진 → VISIBLE.
+- 기존 기능(프레임리스 단일 아이콘, 캐릭터팩 v3, 충전 알약 정중앙, 자유 배치, 엣지 슬라이더, 13종 모프, AI 알림 관리, 캡처 차단, 인앱 업데이트)은 그대로입니다. `releases/characters.json` v3 무변경.
 
 ---
 

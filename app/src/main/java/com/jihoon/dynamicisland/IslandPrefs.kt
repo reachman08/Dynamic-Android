@@ -256,6 +256,33 @@ class IslandPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_VIDEO_HIDE_NOTIFS, true)
         set(value) = prefs.edit().putBoolean(KEY_VIDEO_HIDE_NOTIFS, value).apply()
 
+    // ---------------------------------------------------------------- v1.3.5 영상 숨김 완벽화
+
+    /** v1.3.5: 사용자가 직접 '항상 숨김'으로 지정한 앱 패키지 */
+    val videoHideForcePackages: Set<String>
+        get() = prefs.getStringSet(KEY_VIDEO_FORCE_PKGS, emptySet())?.toSet() ?: emptySet()
+
+    /** v1.3.5: 사용자가 직접 '숨김 제외(항상 표시)'로 지정한 앱 패키지 */
+    val videoHideExcludePackages: Set<String>
+        get() = prefs.getStringSet(KEY_VIDEO_EXCLUDE_PKGS, emptySet())?.toSet() ?: emptySet()
+
+    fun setVideoHideForcePackage(pkg: String, force: Boolean) {
+        val cur = videoHideForcePackages.toMutableSet()
+        if (force) cur.add(pkg) else cur.remove(pkg)
+        prefs.edit().putStringSet(KEY_VIDEO_FORCE_PKGS, cur).apply()
+    }
+
+    fun setVideoHideExcludePackage(pkg: String, exclude: Boolean) {
+        val cur = videoHideExcludePackages.toMutableSet()
+        if (exclude) cur.add(pkg) else cur.remove(pkg)
+        prefs.edit().putStringSet(KEY_VIDEO_EXCLUDE_PKGS, cur).apply()
+    }
+
+    /** v1.3.5: '사용 정보 접근'(UsageStats) 권한이 있을 때 포그라운드 영상 전용 앱도 숨김 (기본 ON, 권한 없으면 자동 무시) */
+    var videoUsageDetect: Boolean
+        get() = prefs.getBoolean(KEY_VIDEO_USAGE_DETECT, true)
+        set(value) = prefs.edit().putBoolean(KEY_VIDEO_USAGE_DETECT, value).apply()
+
     /** 재생·알림·충전이 없을 때(대기 중) 알약을 숨길지 여부 */
     var hideWhenIdle: Boolean
         get() = prefs.getBoolean(KEY_HIDE_WHEN_IDLE, DEFAULT_HIDE_WHEN_IDLE)
@@ -322,6 +349,13 @@ class IslandPrefs(context: Context) {
         private const val KEY_AUTO_HIDE_LANDSCAPE = "auto_hide_in_landscape"
         private const val KEY_VIDEO_HIDE_NOTIFS = "video_hide_notifications"
         const val KEY_AUTO_HIDE_IN_VIDEO_NAME = "auto_hide_in_video"
+        // v1.3.5
+        private const val KEY_VIDEO_FORCE_PKGS = "video_hide_force_pkgs"
+        private const val KEY_VIDEO_EXCLUDE_PKGS = "video_hide_exclude_pkgs"
+        private const val KEY_VIDEO_USAGE_DETECT = "video_usage_detect"
+        const val KEY_VIDEO_FORCE_PKGS_NAME = "video_hide_force_pkgs"
+        const val KEY_VIDEO_EXCLUDE_PKGS_NAME = "video_hide_exclude_pkgs"
+        const val KEY_VIDEO_USAGE_DETECT_NAME = "video_usage_detect"
         // v1.3.1
         private const val KEY_EDGE_WIDTH = "edge_width_dp"
         private const val KEY_EDGE_LENGTH = "edge_height_dp"

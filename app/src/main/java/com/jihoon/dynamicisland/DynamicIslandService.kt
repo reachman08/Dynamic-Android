@@ -224,6 +224,10 @@ class DynamicIslandService : Service() {
     // ---- v1.3.0 상태 ----
     private var videoPlaying: Boolean = false
     private var musicOnlyPlaying: Boolean = false
+    // v1.3.5: 선택(opt-in) UsageStats 포그라운드 감지 상태 + 앱 라벨 캐시
+    private var foregroundPackage: String? = null
+    private var foregroundMonitor: ForegroundAppMonitor? = null
+    private val appLabelCache = HashMap<String, String>()
     private var notifCollapsed: Boolean = false
     private var transferDone: Boolean = false
     private var callStartElapsed: Long = 0L
@@ -296,6 +300,14 @@ class DynamicIslandService : Service() {
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (rootView != null) {
             if (key == null || key == IslandPrefs.KEY_HIDE_IN_CAPTURE) applyCapturePolicy()
+            // v1.3.5: 영상 숨김 관련 설정이 바뀌면 재생 요약을 다시 계산하고 포그라운드 감지도 즉시 갱신
+            if (key == null || key.startsWith("video_") || key == "auto_hide_in_landscape") {
+                try {
+                    IslandNotificationListener.instance?.refreshNow()
+                } catch (_: Exception) {
+                }
+                foregroundMonitor?.refreshNow()
+            }
             applyMode()
         }
     }
@@ -382,6 +394,13 @@ class DynamicIslandService : Service() {
         registerSystemListeners()
 
         handler.post { IslandNotificationListener.instance?.refreshNow() }
+
+        // v1.3.5: 선택(opt-in) '사용 정보 접근' 기반 포그라운드 감시 시작 (권한 없으면 조용히 대기)
+        foregroundMonitor = ForegroundAppMonitor(
+            context = this,
+            isEnabled = { prefs.autoHideInVideo && prefs.videoUsageDetect }
+        ) { pkg -> onForegroundPackageChanged(pkg) }
+        foregroundMonitor?.start()
     }
 
     /** v1.3.2: 원격 캐릭터 팩 캐시를 다시 읽고 오버레이에 즉시 반영 (설정에서 업데이트 버튼을 누른 뒤 호출) */
@@ -462,6 +481,10 @@ class DynamicIslandService : Service() {
     override fun onDestroy() {
         isRunning = false
         if (instance === this) instance = null
+        try {
+            foregroundMonitor?.stop()
+        } catch (_: Exception) {
+        }
         handler.removeCallbacksAndMessages(null)
         notificationTimeout?.let { handler.removeCallbacks(it) }
         chargingTimeout?.let { handler.removeCallbacks(it) }
@@ -688,6 +711,40 @@ class DynamicIslandService : Service() {
         }
     }
 
+    /** v1.3.5: '사용 정보 접근' 허용 직후처럼 포그라운드 감지를 즉시 다시 읽게 함 (MainActivity 에서 호출) */
+    fun refreshForegroundDetection() {
+        val run = {
+            foregroundMonitor?.refreshNow()
+            if (rootView != null) applyMode()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) run() else handler.post(run)
+    }
+
+    private fun onForegroundPackageChanged(pkg: String?) {
+        val before = videoHideActive()
+        foregroundPackage = pkg
+        val after = videoHideActive()
+        if (before != after && rootView != null) applyMode()
+    }
+
+    private fun videoOverrides(): VideoAppOverrides = VideoAppOverrides(
+        forceHide = prefs.videoHideForcePackages,
+        forceShow = prefs.videoHideExcludePackages
+    )
+
+    private fun appLabelCached(pkg: String): String {
+        appLabelCache[pkg]?.let { return it }
+        val label = try {
+            val ai = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(ai).toString()
+        } catch (_: Exception) {
+            ""
+        }
+        if (appLabelCache.size > 200) appLabelCache.clear()
+        appLabelCache[pkg] = label
+        return label
+    }
+
     /** IslandNotificationListener 에서 미디어 세션이 바뀔 때 호출 */
     fun onMediaChanged(info: MediaInfo?) {
         mediaInfo = info
@@ -807,15 +864,27 @@ class DynamicIslandService : Service() {
 
     // ------------------------------------------------------------------ mode
 
-    /** v1.3.0: 영상 자동 숨김 조건 (영상 앱 세션 재생 중이거나 가로 모드) */
+    /** v1.3.5: 영상 자동 숨김 조건 — 다층 감지 결과를 순수 정책(VideoPlaybackPolicy)에 맡깁니다.
+     *  - videoPlaying: MediaSession(음소거·세로 무관) 또는 알림 재생 신호 (IslandNotificationListener 가 계산)
+     *  - foregroundKind: 선택(opt-in) UsageStats 포그라운드 앱이 영상 "전용" 앱이면 숨김 (갤러리·SNS 는 재생 신호 필요)
+     *  - 가로 모드 규칙은 기존 v1.3.0 동작 유지 (음악 전용만 재생 중이면 예외)
+     */
     private fun videoHideActive(): Boolean {
-        if (!prefs.autoHideInVideo) return false
-        if (videoPlaying) return true
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        if (!prefs.autoHideInLandscape || !landscape) return false
-        // 음악 전용 앱만 재생 중이면 가로 모드여도 숨기지 않음
-        if (musicOnlyPlaying && !videoPlaying) return false
-        return true
+        val fgPkg = foregroundPackage
+        val fgKind: VideoAppKind? = if (prefs.videoUsageDetect && !fgPkg.isNullOrEmpty() && fgPkg != packageName) {
+            VideoAppClassifier.classify(fgPkg, appLabelCached(fgPkg), videoOverrides())
+        } else {
+            null
+        }
+        return VideoPlaybackPolicy.videoHideActive(
+            autoHideInVideo = prefs.autoHideInVideo,
+            autoHideInLandscape = prefs.autoHideInLandscape,
+            landscape = landscape,
+            videoPlaying = videoPlaying,
+            musicOnlyPlaying = musicOnlyPlaying,
+            foregroundKind = fgKind
+        )
     }
 
     private fun computeMode(): Mode {
