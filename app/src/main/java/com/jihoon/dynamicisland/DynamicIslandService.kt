@@ -958,10 +958,11 @@ class DynamicIslandService : Service() {
         notificationTimeout = null
         transferDoneTimeout?.let { handler.removeCallbacks(it) }
         transferDoneTimeout = null
-        if (!sameKey) {
+        if (!sameKey || info.isLine) {
+            // v1.3.10: 같은 키로 LINE 알림이 갱신(일본어→한국어 번역 교체)될 때도 펼친 상태로 즉시 표시
             notifCollapsed = false
             transferDone = false
-            if (info.profile == IslandProfileType.CALL) callStartElapsed = SystemClock.elapsedRealtime()
+            if (!sameKey && info.profile == IslandProfileType.CALL) callStartElapsed = SystemClock.elapsedRealtime()
         }
 
         if (info.profile == IslandProfileType.TRANSFER) {

@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -157,6 +158,11 @@ class IslandNotificationListener : NotificationListenerService() {
     /** 현재 떠 있는 '화면 녹화 중' 알림들의 키(pkg|id|tag) 모음 (v1.1.1) */
     private val recordingKeys = HashSet<String>()
 
+    // v1.3.10: LINE 한국어 우선 — 일본어 원문은 1.5초 보류, 번역봇 한국어는 즉시 표시
+    private val lineGate = LineKoreanPriorityGate()
+    private val pendingLineRunnables = HashMap<String, Runnable>()
+    private val pendingLineInfos = HashMap<String, NotifInfo>()
+
     private val activeSessionsListener =
         MediaSessionManager.OnActiveSessionsChangedListener { list -> updateControllers(list) }
 
@@ -188,6 +194,7 @@ class IslandNotificationListener : NotificationListenerService() {
         }
         releaseControllers()
         clearRecordingState()
+        cancelAllPendingLine()
         if (instance === this) instance = null
         super.onListenerDisconnected()
     }
@@ -200,8 +207,66 @@ class IslandNotificationListener : NotificationListenerService() {
         }
         releaseControllers()
         clearRecordingState()
+        cancelAllPendingLine()
         if (instance === this) instance = null
         super.onDestroy()
+    }
+
+    // ------------------------------------------------- LINE 한국어 우선 (v1.3.10)
+
+    private fun cancelAllPendingLine() {
+        for (r in pendingLineRunnables.values) handler.removeCallbacks(r)
+        pendingLineRunnables.clear()
+        pendingLineInfos.clear()
+        lineGate.clear()
+    }
+
+    private fun lineRoomOf(extras: Bundle, info: NotifInfo): String {
+        val conv = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
+        return conv.ifEmpty { info.headline.trim().ifEmpty { info.appName } }
+    }
+
+    /**
+     * LINE 알림을 한국어 우선 규칙으로 처리합니다.
+     * ① 일본어 알림 → 1500ms 보류(저장만, 아직 표시 안 함)
+     * ② 보류 중 같은 방에 번역봇/한국어 알림 → 타이머 취소, 한국어 즉시 표시
+     * ③ 1500ms 만료 → 보류해 둔 일본어 원문 표시
+     * ④ 한국어가 대기 없이 먼저 와도 항상 즉시 표시 (이미 떠 있는 일본어 알림은 교체됨)
+     */
+    private fun dispatchLineNotification(info: NotifInfo, extras: Bundle) {
+        val now = SystemClock.uptimeMillis()
+        val room = lineRoomOf(extras, info)
+        val kind = LineKoreanBook.classify(info.headline, info.body)
+        val decision = lineGate.evaluate(room, info.key, kind, now)
+        if (decision.suppress) return
+        if (decision.cancelAllPending) cancelPendingLineRunnables()
+        if (decision.hold) {
+            val jobKey = info.key.ifEmpty { room }
+            pendingLineRunnables.remove(jobKey)?.let { handler.removeCallbacks(it) }
+            pendingLineInfos[jobKey] = info
+            val runnable = object : Runnable {
+                override fun run() {
+                    if (pendingLineRunnables[jobKey] === this) {
+                        pendingLineRunnables.remove(jobKey)
+                        pendingLineInfos.remove(jobKey)
+                    }
+                    lineGate.onTimeout(room, info.key, SystemClock.uptimeMillis()) ?: return
+                    DynamicIslandService.instance?.onNotificationReceived(info)
+                }
+            }
+            pendingLineRunnables[jobKey] = runnable
+            handler.postDelayed(runnable, LineKoreanBook.HOLD_MS)
+            return
+        }
+        // 한국어·번역봇·기타 메시지는 대기 없이 즉시 표시 (기존 일본어 알림이 떠 있으면 교체)
+        DynamicIslandService.instance?.onNotificationReceived(info)
+    }
+
+    /** 보류 중인 타이머만 취소합니다 (게이트 상태는 evaluate 가 이미 정리함). */
+    private fun cancelPendingLineRunnables() {
+        for (r in pendingLineRunnables.values) handler.removeCallbacks(r)
+        pendingLineRunnables.clear()
+        pendingLineInfos.clear()
     }
 
     /** 서비스가 시작될 때 현재 미디어 상태를 즉시 다시 읽어 달라고 요청합니다. */
@@ -576,7 +641,11 @@ class IslandNotificationListener : NotificationListenerService() {
                 sticky = stickyProfile,
                 key = notificationKey(sb)
             )
-            DynamicIslandService.instance?.onNotificationReceived(info)
+            if (isLine) {
+                dispatchLineNotification(info, extras)
+            } else {
+                DynamicIslandService.instance?.onNotificationReceived(info)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to handle notification", e)
         }
@@ -771,6 +840,14 @@ class IslandNotificationListener : NotificationListenerService() {
             if (removed) refreshRecordingState()
             // v1.3.5: 알림이 사라지면 알림 기반 영상 재생 신호도 다시 계산합니다.
             handler.post { try { publishPlaybackPresence() } catch (_: Exception) {} }
+            // v1.3.10: 보류 중이던 LINE 일본어 알림이 사라지면 보류도 취소합니다.
+            try {
+                if (lineGate.onRemoved(key)) {
+                    pendingLineRunnables.remove(key)?.let { handler.removeCallbacks(it) }
+                    pendingLineInfos.remove(key)
+                }
+            } catch (_: Exception) {
+            }
             // v1.3.0: 고정 알림(통화·타이머·내비·전송)이 사라지면 서비스에 알립니다.
             try {
                 DynamicIslandService.instance?.onNotificationRemovedByKey(key)
