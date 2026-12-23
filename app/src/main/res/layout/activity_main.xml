@@ -1348,6 +1348,68 @@
                 android:layout_marginTop="8dp"
                 android:text="@string/btn_char_update" />
 
+            <!-- ★ v1.3.7: 알림창 두께·크기 자유 조절 (프리셋 3종 + 높이/폭 슬라이더 + 실시간 미리보기) -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:text="@string/notif_size_group_label"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                style="@style/CardHint"
+                android:layout_marginTop="4dp"
+                android:text="@string/notif_size_group_hint" />
+
+            <LinearLayout
+                android:id="@+id/notifPresetRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    style="@style/SliderLabel"
+                    android:text="@string/notif_height_label" />
+
+                <TextView
+                    android:id="@+id/txtValueNotifHeight"
+                    style="@style/SliderValue" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/seekNotifHeight"
+                style="@style/AppSlider" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    style="@style/SliderLabel"
+                    android:text="@string/notif_width_label" />
+
+                <TextView
+                    android:id="@+id/txtValueNotifWidth"
+                    style="@style/SliderValue" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/seekNotifWidth"
+                style="@style/AppSlider" />
+
             <!-- ★ v1.3.6: 모양 프리셋 · 모서리 둥글기 · 테두리 두께 · 확장 애니메이션 -->
             <TextView
                 android:layout_width="match_parent"

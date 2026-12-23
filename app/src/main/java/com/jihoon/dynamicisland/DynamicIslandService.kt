@@ -76,6 +76,9 @@ class DynamicIslandService : Service() {
         // v1.3.6: 선택한 알림 확장 애니메이션 스타일 미리보기
         const val ACTION_TEST_EXPAND_ANIM = "com.jihoon.dynamicisland.action.TEST_EXPAND_ANIM"
         const val ACTION_PREVIEW_EXPAND_ANIM = ACTION_TEST_EXPAND_ANIM
+        // v1.3.7: 알림창 두께·크기 슬라이더용 실시간 샘플 알림 (고정 key → 재확장 없이 크기만 갱신)
+        const val ACTION_TEST_NOTIFICATION_PREVIEW = "com.jihoon.dynamicisland.action.TEST_NOTIFICATION_PREVIEW"
+        const val PREVIEW_NOTIF_KEY = "__preview_kakao__"
         const val EXTRA_TEST_TYPE = "test_type"
         const val TEST_TYPE_KAKAO = 0
         const val TEST_TYPE_LINE = 1
@@ -470,6 +473,9 @@ class DynamicIslandService : Service() {
             }
             ACTION_TEST_EXPAND_ANIM -> {
                 previewExpandAnimation()
+            }
+            ACTION_TEST_NOTIFICATION_PREVIEW -> {
+                previewNotificationCard()
             }
             else -> {
                 IslandNotificationListener.instance?.refreshNow()
@@ -1057,9 +1063,10 @@ class DynamicIslandService : Service() {
                 targetRadius = dpF(EXPANDED_RADIUS_DP) * cornerScale
             }
             Cat.NOTIF -> {
-                targetW = expandedWidthPx(notifProfile)
-                targetH = dpF(notifSpec.expandedHeightDp)
-                targetRadius = dpF(notifSpec.expandedRadiusDp) * cornerScale
+                targetW = notifCardWidthPx(notifProfile)
+                targetH = dpF(prefs.notifCardHeightDp)
+                val baseR = notifSpec.expandedRadiusDp * cornerScale
+                targetRadius = dpF(NotifCardBook.effectiveRadiusDp(prefs.notifCardHeightDp, baseR))
             }
             Cat.BATTERY -> {
                 // v1.3.1: 배터리 상태 알약을 터치해 확장한 큰 배터리 카드
@@ -1408,8 +1415,8 @@ class DynamicIslandService : Service() {
         val barH = if (barSquare) barW else max(1, edgeBarHeightPx().toInt())
         val mediaW = max(1, expandedWidthPx(IslandProfileType.MUSIC).toInt())
         val mediaH = max(1, dpF(MEDIA_CARD_HEIGHT_DP).toInt())
-        val notifW = max(1, expandedWidthPx(notifProfile).toInt())
-        val notifH = max(1, dpF(notifSpec.expandedHeightDp).toInt())
+        val notifW = max(1, notifCardWidthPx(notifProfile).toInt())
+        val notifH = max(1, dpF(prefs.notifCardHeightDp).toInt())
         val batW = max(1, expandedWidthPx(displayProfile).toInt())
         val batH = max(1, dpF(BATTERY_CARD_HEIGHT_DP).toInt())
         val align = edgeAlignForContent()
@@ -2374,6 +2381,17 @@ class DynamicIslandService : Service() {
         return min(min(avail, dpF(maxW)), swSafe).coerceAtLeast(min(base, swSafe))
     }
 
+    /**
+     * v1.3.7: 확장 알림창 전용 폭(px) — 사용자가 고른 폭 %(68~96)를 적용하되, 기존 expandedWidthPx 의
+     * 좌우 여백·자유 배치 여유·엣지 330dp 상한을 넘지 않도록 min 으로만 제한합니다.
+     */
+    private fun notifCardWidthPx(profile: IslandProfileType): Float {
+        val base = expandedWidthPx(profile)
+        val sw = screenWidthPx().toFloat()
+        return NotifCardBook.cardWidthPx(sw, prefs.notifCardWidthPct, base)
+            .coerceAtLeast(min(base, dpF(120f)))
+    }
+
     private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
     /** v1.3.1: 사용자 투명도(%) × 유휴 딤(0.45) 을 곱한 최종 알파 배율. */
@@ -2897,6 +2915,79 @@ class DynamicIslandService : Service() {
                 iconView.setColorFilter(contrast)
             }
         }
+        applyNotifTextMetrics(info.icon != null)
+    }
+
+    /**
+     * v1.3.7: 알림창 높이(prefs.notifCardHeightDp)와 시스템 글자 크기에 맞춰 내부 패딩·아이콘·글자 크기·
+     * 줄 수를 실시간 적용합니다. 높이 64dp 이하면 자동 컴팩트(배지·시간 숨김, 본문 1줄, 축소 아이콘).
+     */
+    private fun applyNotifTextMetrics(hasIcon: Boolean) {
+        val m = NotifCardBook.metrics(prefs.notifCardHeightDp, resources.configuration.fontScale)
+        notifExpanded?.setPadding(dpF(m.paddingDp).toInt(), dpF(m.paddingDp).toInt(), dpF(m.paddingDp).toInt(), dpF(m.paddingDp).toInt())
+        notifIcon?.let { v ->
+            val lp = v.layoutParams
+            val sz = dpF(m.iconDp).toInt()
+            if (lp != null && (lp.width != sz || lp.height != sz)) {
+                lp.width = sz; lp.height = sz
+                v.layoutParams = lp
+            }
+            if (hasIcon) {
+                val p = dpF(m.iconPaddingDp).toInt()
+                v.setPadding(p, p, p, p)
+            } else {
+                val p = dpF(m.iconPaddingDp + 4f).toInt()
+                v.setPadding(p, p, p, p)
+            }
+        }
+        // 헤더 행(배지+시간) 컨테이너
+        val header = notifBadge?.parent as? View
+        header?.visibility = if (m.headerRowVisible) View.VISIBLE else View.GONE
+        // 텍스트 기둥(제목·본문 부모) 시작 간격
+        val column = notifTitle?.parent as? LinearLayout
+        column?.let { c ->
+            val lp = c.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null) {
+                val gap = dpF(m.gapDp).toInt()
+                if (lp.marginStart != gap) {
+                    lp.marginStart = gap
+                    c.layoutParams = lp
+                }
+            }
+        }
+        notifBadge?.let { v ->
+            val padH = dp(8).toInt()
+            val padV = dpF(m.badgePadVDp).toInt()
+            v.setPadding(padH, padV, padH, padV)
+            v.textSize = m.badgeSp
+            v.visibility = if (m.badgeVisible) View.VISIBLE else View.GONE
+        }
+        notifTime?.let { v ->
+            v.textSize = m.timeSp
+            v.visibility = if (m.timeVisible) View.VISIBLE else View.GONE
+        }
+        notifTitle?.let { v ->
+            v.textSize = m.titleSp
+            v.maxLines = 1
+            (v.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val top = dpF(m.titleTopDp).toInt()
+                if (lp.topMargin != top) {
+                    lp.topMargin = top
+                    v.layoutParams = lp
+                }
+            }
+        }
+        notifBody?.let { v ->
+            v.textSize = m.bodySp
+            v.maxLines = m.bodyMaxLines
+            (v.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val top = dpF(m.bodyTopDp).toInt()
+                if (lp.topMargin != top) {
+                    lp.topMargin = top
+                    v.layoutParams = lp
+                }
+            }
+        }
     }
 
     private fun isLightColor(color: Int): Boolean {
@@ -3243,6 +3334,29 @@ class DynamicIslandService : Service() {
                 )
             )
         }, 300L)
+    }
+
+    /**
+     * v1.3.7: 알림창 두께·크기 슬라이더/프리셋 미리보기 — 샘플 KakaoTalk 알림을 고정 key 로 띄웁니다.
+     * 같은 key 가 다시 오면 onNotificationReceived 가 재확장 없이 applyMode() 로 크기만 갱신하고
+     * 4.5초 자동 닫힘 타이머만 다시 채웁니다.
+     */
+    private fun previewNotificationCard() {
+        val info = NotifInfo(
+            packageName = "com.kakao.talk",
+            appName = getString(R.string.app_name_kakao),
+            headline = getString(R.string.test_kakao_sender),
+            body = getString(R.string.test_kakao_body),
+            accentColor = IslandColors.KAKAO,
+            icon = loadPackageIcon("com.kakao.talk"),
+            pendingIntent = null,
+            postedAt = System.currentTimeMillis(),
+            isKakao = true,
+            isLine = false,
+            profile = IslandProfileType.MESSAGING,
+            key = PREVIEW_NOTIF_KEY
+        )
+        onNotificationReceived(info)
     }
 
     private fun clearDemoOverlays() {

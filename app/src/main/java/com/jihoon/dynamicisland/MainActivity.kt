@@ -134,6 +134,19 @@ class MainActivity : Activity() {
         PillShapeStyle.SOFT_CARD, PillShapeStyle.BUBBLE
     )
     private val expandStyles = ExpandAnimStyle.entries.toList()
+    // v1.3.7: 알림창 두께·크기 자유 조절 + 실시간 미리보기
+    private lateinit var notifPresetRow: LinearLayout
+    private lateinit var seekNotifHeight: SeekBar
+    private lateinit var txtValueNotifHeight: TextView
+    private lateinit var seekNotifWidth: SeekBar
+    private lateinit var txtValueNotifWidth: TextView
+    private val notifPresetChips = ArrayList<TextView>()
+    private val notifPresets = NotifSizePreset.entries.toList()
+    private var previewScheduled = false
+    private val previewRunnable = Runnable {
+        previewScheduled = false
+        sendPreviewIntent()
+    }
 
     // v1.3.2: 원격 캐릭터 팩 · 인앱 업데이트 상태
     private var remotePack: RemoteCharacterManager.RemotePack? = null
@@ -200,6 +213,12 @@ class MainActivity : Activity() {
         seekBorderWidth = findViewById(R.id.seekBorderWidth)
         txtValueBorderWidth = findViewById(R.id.txtValueBorderWidth)
         btnExpandAnimPreview = findViewById(R.id.btnExpandAnimPreview)
+        // v1.3.7: 알림창 두께·크기
+        notifPresetRow = findViewById(R.id.notifPresetRow)
+        seekNotifHeight = findViewById(R.id.seekNotifHeight)
+        txtValueNotifHeight = findViewById(R.id.txtValueNotifHeight)
+        seekNotifWidth = findViewById(R.id.seekNotifWidth)
+        txtValueNotifWidth = findViewById(R.id.txtValueNotifWidth)
         btnTestNotification = findViewById(R.id.btnTestNotification)
         btnTestCharging = findViewById(R.id.btnTestCharging)
         btnTestExpand = findViewById(R.id.btnTestExpand)
@@ -246,6 +265,8 @@ class MainActivity : Activity() {
         // v1.3.6: 모양 프리셋 · 확장 애니메이션 칩 + 미리보기 버튼
         refreshPillShapeChips()
         refreshExpandAnimChips()
+        // v1.3.7: 알림창 크기 프리셋 3칩
+        refreshNotifPresetChips()
         btnExpandAnimPreview.setOnClickListener {
             sendTest(DynamicIslandService.ACTION_TEST_EXPAND_ANIM)
         }
@@ -373,6 +394,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(diagTick)
+        handler.removeCallbacks(previewRunnable)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -490,17 +512,119 @@ class MainActivity : Activity() {
                 seekCorner.progress = (it - IslandPrefs.MIN_CORNER_PCT)
                     .coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
                 refreshPillShapeChips()
+                previewNotifSoon()
             },
-            format = { getString(R.string.value_percent, it) }
+            format = { getString(R.string.value_percent, it) },
+            onStop = { previewNotifNow() }
         )
         // v1.3.6: 테두리 두께 (0.0~6.0dp, 0.1dp 단위)
         bindSlider(
             seekBorderWidth, txtValueBorderWidth,
             0, 60,
             getter = { (prefs.pillBorderWidthDp * 10f + 0.5f).toInt() },
-            setter = { prefs.pillBorderWidthDp = it / 10f },
-            format = { getString(R.string.value_dp_decimal, it / 10f) }
+            setter = {
+                prefs.pillBorderWidthDp = it / 10f
+                refreshNotifPresetChips()
+                previewNotifSoon()
+            },
+            format = { getString(R.string.value_dp_decimal, it / 10f) },
+            onStop = { previewNotifNow() }
         )
+        // v1.3.7: 알림창 높이 (52~112dp, 1dp 단위 — 64dp 이하면 자동 컴팩트)
+        bindSlider(
+            seekNotifHeight, txtValueNotifHeight,
+            NotifCardBook.MIN_HEIGHT_DP.toInt(), NotifCardBook.MAX_HEIGHT_DP.toInt(),
+            getter = { (prefs.notifCardHeightDp + 0.5f).toInt() },
+            setter = {
+                prefs.notifCardHeightDp = it.toFloat()
+                refreshNotifPresetChips()
+                previewNotifSoon()
+            },
+            format = { getString(R.string.value_dp, it) },
+            onStop = { previewNotifNow() }
+        )
+        // v1.3.7: 알림창 폭 (68~96%)
+        bindSlider(
+            seekNotifWidth, txtValueNotifWidth,
+            NotifCardBook.MIN_WIDTH_PCT, NotifCardBook.MAX_WIDTH_PCT,
+            getter = { prefs.notifCardWidthPct },
+            setter = {
+                prefs.notifCardWidthPct = it
+                refreshNotifPresetChips()
+                previewNotifSoon()
+            },
+            format = { getString(R.string.value_percent, it) },
+            onStop = { previewNotifNow() }
+        )
+    }
+
+    // ------------------------------------------------- v1.3.7 알림창 크기 프리셋 · 실시간 미리보기
+
+    private fun notifPresetLabelRes(p: NotifSizePreset): Int = when (p) {
+        NotifSizePreset.SLIM -> R.string.notif_preset_slim
+        NotifSizePreset.DEFAULT -> R.string.notif_preset_default
+        NotifSizePreset.LARGE -> R.string.notif_preset_large
+    }
+
+    private fun refreshNotifPresetChips() {
+        if (!::notifPresetRow.isInitialized) return
+        if (notifPresetChips.isEmpty()) {
+            notifPresets.forEach { preset ->
+                val chip = makeChip(getString(notifPresetLabelRes(preset)), false)
+                chip.layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(8) }
+                chip.setOnClickListener {
+                    prefs.notifCardHeightDp = preset.heightDp
+                    prefs.notifCardWidthPct = preset.widthPct
+                    prefs.pillBorderWidthDp = preset.borderDp
+                    refreshUi()
+                    previewNotifNow()
+                }
+                notifPresetRow.addView(chip)
+                notifPresetChips.add(chip)
+            }
+        }
+        val active = NotifSizePreset.match(prefs.notifCardHeightDp, prefs.notifCardWidthPct, prefs.pillBorderWidthDp)
+        notifPresetChips.forEachIndexed { i, chip ->
+            val sel = notifPresets[i] == active
+            chip.setTextColor(if (sel) Color.WHITE else getColor(R.color.text_primary))
+            chip.background = GradientDrawable().apply {
+                cornerRadius = dpF(100f)
+                if (sel) {
+                    setColor(0xFF3F6EF5.toInt())
+                } else {
+                    setColor(getColor(R.color.row))
+                    setStroke(dp(1), getColor(R.color.row_stroke))
+                }
+            }
+        }
+    }
+
+    /** 슬라이더 드래그 중 최대 ~8회/초로 샘플 알림창을 갱신 */
+    private fun previewNotifSoon() {
+        if (previewScheduled) return
+        previewScheduled = true
+        handler.postDelayed(previewRunnable, 120L)
+    }
+
+    /** 슬라이더에서 손을 뗐을 때(또는 프리셋 클릭 시) 즉시 샘플 알림창을 띄우고 닫힘 타이머를 다시 채움 */
+    private fun previewNotifNow() {
+        handler.removeCallbacks(previewRunnable)
+        previewScheduled = false
+        sendPreviewIntent()
+    }
+
+    /** v1.3.7: 실시간 미리보기 전용 — sendTest 와 달리 350ms 뒤 refreshUi() 재호출을 예약하지 않음 */
+    private fun sendPreviewIntent() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, R.string.toast_need_overlay, Toast.LENGTH_LONG).show()
+            openOverlaySettings()
+            return
+        }
+        val i = Intent(this, DynamicIslandService::class.java)
+            .setAction(DynamicIslandService.ACTION_TEST_NOTIFICATION_PREVIEW)
+        startForegroundService(i)
     }
 
     /** v1.3.6: 모서리 값 변경 시 카드 ⑦·⑧ 슬라이더와 모양 칩을 함께 동기화 */
@@ -529,7 +653,8 @@ class MainActivity : Activity() {
         max: Int,
         getter: () -> Int,
         setter: (Int) -> Unit,
-        format: (Int) -> String
+        format: (Int) -> String,
+        onStop: (() -> Unit)? = null
     ) {
         seek.max = max - min
         seek.progress = (getter() - min).coerceIn(0, max - min)
@@ -545,6 +670,7 @@ class MainActivity : Activity() {
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                onStop?.invoke()
             }
         })
     }
@@ -585,6 +711,14 @@ class MainActivity : Activity() {
         val borderTenths = (prefs.pillBorderWidthDp * 10f + 0.5f).toInt().coerceIn(0, 60)
         txtValueBorderWidth.text = getString(R.string.value_dp_decimal, borderTenths / 10f)
         seekBorderWidth.progress = borderTenths
+        // v1.3.7: 알림창 높이·폭
+        val notifHeight = (prefs.notifCardHeightDp + 0.5f).toInt().coerceIn(
+            NotifCardBook.MIN_HEIGHT_DP.toInt(), NotifCardBook.MAX_HEIGHT_DP.toInt()
+        )
+        txtValueNotifHeight.text = getString(R.string.value_dp, notifHeight)
+        seekNotifHeight.progress = notifHeight - NotifCardBook.MIN_HEIGHT_DP.toInt()
+        txtValueNotifWidth.text = getString(R.string.value_percent, prefs.notifCardWidthPct)
+        seekNotifWidth.progress = prefs.notifCardWidthPct - NotifCardBook.MIN_WIDTH_PCT
     }
 
     // ------------------------------------------------- v1.3.6 모양 프리셋 · 확장 애니메이션
@@ -857,6 +991,7 @@ class MainActivity : Activity() {
         updateManageVideoAppsStatus()
         refreshPillShapeChips()
         refreshExpandAnimChips()
+        refreshNotifPresetChips()
     }
 
     // ------------------------------------------------- v1.3.2 캐릭터 · 원격 팩 · 앱 업데이트

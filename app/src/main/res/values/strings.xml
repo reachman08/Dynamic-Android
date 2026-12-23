@@ -169,6 +169,13 @@
     <string name="video_diag_service_off">Detected: service is off</string>
     <string name="video_diag_placeholder">Detected: —</string>
     <!-- v1.3.6: shape, border width, expand animation -->
+    <string name="notif_size_group_label">Notification card thickness · size</string>
+    <string name="notif_size_group_hint">Tap a preset, or drag a slider — a sample KakaoTalk notification pops up so you can see the change while you adjust. Ultra slim hides the app badge and time and shows one line.</string>
+    <string name="notif_preset_slim">Ultra slim</string>
+    <string name="notif_preset_default">Basic</string>
+    <string name="notif_preset_large">Large</string>
+    <string name="notif_height_label">Card height</string>
+    <string name="notif_width_label">Card width</string>
     <string name="style_group_label">Notification shape · Expand animation</string>
     <string name="style_group_hint">Pill thickness (height) uses the Pill thickness slider above; vertical edge width is adjusted in card 7. Corner roundness applies to the horizontal pill, expanded cards and the vertical edge.</string>
     <string name="shape_label">Shape preset</string>

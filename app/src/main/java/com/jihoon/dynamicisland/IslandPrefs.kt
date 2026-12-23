@@ -135,6 +135,18 @@ class IslandPrefs(context: Context) {
         get() = ExpandAnimStyle.fromKey(prefs.getString(KEY_EXPAND_ANIM, ExpandAnimStyle.SPRING.key))
         set(value) = prefs.edit().putString(KEY_EXPAND_ANIM, value.key).apply()
 
+    // ---------------------------------------------------------------- v1.3.7 알림창 자유 두께·크기
+
+    /** v1.3.7: 확장 알림창 세로 높이 dp (52~112, 기본 80). 64dp 이하면 자동 컴팩트. */
+    var notifCardHeightDp: Float
+        get() = NotifCardBook.clampHeight(prefs.getFloat(KEY_NOTIF_HEIGHT, NotifCardBook.DEFAULT_HEIGHT_DP))
+        set(value) = prefs.edit().putFloat(KEY_NOTIF_HEIGHT, NotifCardBook.clampHeight(value)).apply()
+
+    /** v1.3.7: 확장 알림창 폭 % (68~96, 기본 92) — 화면폭 기준, 기존 안전 여백 안에서만. */
+    var notifCardWidthPct: Int
+        get() = NotifCardBook.clampWidthPct(prefs.getInt(KEY_NOTIF_WIDTH, NotifCardBook.DEFAULT_WIDTH_PCT))
+        set(value) = prefs.edit().putInt(KEY_NOTIF_WIDTH, NotifCardBook.clampWidthPct(value)).apply()
+
     /** v1.3.1: 알약·엣지 패널 투명도 % (35~100, 기본 100). */
     var pillAlphaPct: Int
         get() = prefs.getInt(KEY_ALPHA_PCT, DEFAULT_ALPHA_PCT).coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT)
@@ -232,6 +244,9 @@ class IslandPrefs(context: Context) {
             .putString(p + "pill_shape", pillShapeStyle.key)
             .putFloat(p + "pill_border", pillBorderWidthDp)
             .putString(p + "expand_anim", expandAnimStyle.key)
+            // v1.3.7: 알림창 높이·폭
+            .putFloat(p + "notif_height", notifCardHeightDp)
+            .putInt(p + "notif_width", notifCardWidthPct)
             .apply()
     }
 
@@ -261,6 +276,9 @@ class IslandPrefs(context: Context) {
             .putString(KEY_PILL_SHAPE, prefs.getString(p + "pill_shape", pillShapeStyle.key))
             .putFloat(KEY_PILL_BORDER, prefs.getFloat(p + "pill_border", pillBorderWidthDp))
             .putString(KEY_EXPAND_ANIM, prefs.getString(p + "expand_anim", expandAnimStyle.key))
+            // v1.3.7: 알림창 높이·폭
+            .putFloat(KEY_NOTIF_HEIGHT, prefs.getFloat(p + "notif_height", notifCardHeightDp))
+                .putInt(KEY_NOTIF_WIDTH, prefs.getInt(p + "notif_width", notifCardWidthPct))
             .apply()
         return true
     }
@@ -273,6 +291,10 @@ class IslandPrefs(context: Context) {
             .remove(KEY_EDGE_MARGIN)
             .remove(KEY_CORNER_PCT)
             .remove(KEY_ALPHA_PCT)
+            // v1.3.7: 알림창 높이·폭·테두리도 기본값으로
+            .remove(KEY_NOTIF_HEIGHT)
+            .remove(KEY_NOTIF_WIDTH)
+            .remove(KEY_PILL_BORDER)
             .putBoolean(KEY_IDLE_AUTO_DIM, false)
             .putBoolean(KEY_BORDER_GLOW, false)
             .apply()
@@ -406,6 +428,11 @@ class IslandPrefs(context: Context) {
         private const val KEY_EXPAND_ANIM = "expand_anim_style"
         const val KEY_PILL_SHAPE_NAME = "pill_shape_style"
         const val KEY_EXPAND_ANIM_NAME = "expand_anim_style"
+        // v1.3.7
+        private const val KEY_NOTIF_HEIGHT = "notif_card_height_dp"
+        private const val KEY_NOTIF_WIDTH = "notif_card_width_pct"
+        const val KEY_NOTIF_HEIGHT_NAME = "notif_card_height_dp"
+        const val KEY_NOTIF_WIDTH_NAME = "notif_card_width_pct"
         private const val KEY_ALPHA_PCT = "pill_alpha_pct"
         private const val KEY_IDLE_AUTO_DIM = "idle_auto_dim"
         private const val KEY_BORDER_GLOW = "border_glow"

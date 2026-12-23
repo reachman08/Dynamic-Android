@@ -31,19 +31,22 @@ enum class PillShapeStyle(val key: String, val cornerPct: Int?) {
     }
 }
 
-/** 알약/확장 창 테두리 두께(dp) 계산 (0이면 테두리 없음, 강조 테두리는 1.8배) */object PillBorderBook {
+/**
+ * 알약/확장 창 테두리 두께(dp) 계산 (0이면 테두리 없음).
+ * v1.3.7: 강조 테두리(노란 카카오 테두리 등)의 1.8배 부풀림을 제거하고 모든 테두리에 1:1 적용합니다.
+ */
+object PillBorderBook {
     const val MIN_DP: Float = 0f
     const val MAX_DP: Float = 6f
-    const val DEFAULT_DP: Float = 1.1f
+    const val DEFAULT_DP: Float = 1.0f
 
     fun clamp(dp: Float): Float = dp.coerceIn(MIN_DP, MAX_DP)
 
-    /** 실제 그릴 stroke 두께(dp). accent=true(알림/AI/통화 등 강조 테두리)면 1.8배. */
-    fun strokeDp(borderDp: Float, accent: Boolean): Float {
-        val b = clamp(borderDp)
-        if (b <= 0f) return 0f
-        return if (accent) b * 1.8f else b
-    }
+    /** 실제 그릴 stroke 두께(dp). accent 여부와 무관하게 사용자가 정한 두께 그대로(1:1). */
+    @Suppress("UNUSED_PARAMETER")
+    fun strokeDp(borderDp: Float, accent: Boolean): Float = clamp(borderDp)
+
+    fun strokeDp(borderDp: Float): Float = clamp(borderDp)
 }
 
 /**
@@ -206,4 +209,205 @@ object ExpandAnimStyleBook {
     /** GLOW_ZOOM 테두리 글로우 강도(시작 1 → 끝 0), 그 외 0. */
     fun glowStrength(style: ExpandAnimStyle, f: Float): Float =
         if (spec(style).glowBoost) (1f - f.coerceIn(0f, 1f)).coerceIn(0f, 1f) else 0f
+}
+
+/** v1.3.7: 확장 알림창 크기 프리셋 3종 — 누르는 즉시 높이·폭·테두리를 함께 적용 */
+enum class NotifSizePreset(val key: String, val heightDp: Float, val widthPct: Int, val borderDp: Float) {
+    /** 초슬림: 한두 줄 배너 (58dp · 88% · 0.8dp) */
+    SLIM("SLIM", 58f, 88, 0.8f),
+    /** 기본: 80dp · 92% · 1.0dp */
+    DEFAULT("DEFAULT", 80f, 92, 1.0f),
+    /** 큼직: 98dp · 95% · 2.0dp */
+    LARGE("LARGE", 98f, 95, 2.0f);
+
+    companion object {
+        fun fromKey(key: String?): NotifSizePreset? =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) }
+
+        /** 현재 높이·폭·테두리가 이 프리셋과 정확히 같으면 그 프리셋, 아니면 null(직접 조절). */
+        fun match(heightDp: Float, widthPct: Int, borderDp: Float): NotifSizePreset? =
+            entries.firstOrNull {
+                kotlin.math.abs(it.heightDp - heightDp) < 0.05f &&
+                    it.widthPct == widthPct &&
+                    kotlin.math.abs(it.borderDp - borderDp) < 0.01f
+            }
+    }
+}
+
+/** v1.3.7: 알림창 높이에 따른 내용 축소 밴드 */
+enum class NotifBand { COMPACT, MEDIUM, LARGE, MAX }
+
+/**
+ * v1.3.7: 확장 알림창 내용 메트릭 (순수 Kotlin).
+ * 글자 높이는 Roboto 실측치 기준: includeFontPadding=true 한 줄 = 1.327em, false = 1.171em.
+ */
+data class NotifContentMetrics(
+    val band: NotifBand,
+    val paddingDp: Float,
+    val iconDp: Float,
+    val iconPaddingDp: Float,
+    val gapDp: Float,
+    val badgeVisible: Boolean,
+    val badgeSp: Float,
+    val badgePadVDp: Float,
+    val timeVisible: Boolean,
+    val timeSp: Float,
+    val titleSp: Float,
+    val titleTopDp: Float,
+    val bodySp: Float,
+    val bodyMaxLines: Int,
+    val bodyTopDp: Float,
+    val fontScale: Float,
+    val shrink: Float
+) {
+    val headerRowVisible: Boolean get() = badgeVisible || timeVisible
+
+    /** 헤더(배지·시간) 한 줄의 높이(dp) */
+    val headerRowHeightDp: Float
+        get() = if (!headerRowVisible) 0f else {
+            val badgeH = if (badgeVisible) badgeSp * fontScale * TIGHT_LINE_EM + badgePadVDp * 2f else 0f
+            val timeH = if (timeVisible) timeSp * fontScale * LINE_BOX_EM else 0f
+            maxOf(badgeH, timeH)
+        }
+
+    /** 제목 1줄 높이(dp) */
+    val titleHeightDp: Float get() = titleSp * fontScale * LINE_BOX_EM
+
+    /** 본문 maxLines 줄 높이(dp) */
+    val bodyHeightDp: Float get() = bodySp * fontScale * LINE_BOX_EM * bodyMaxLines
+
+    /** 텍스트 기둥(헤더+제목+본문) 전체 높이(dp) — 제목 위 margin 은 헤더 유무와 무관하게 적용 */
+    val textColumnHeightDp: Float
+        get() = headerRowHeightDp +
+            titleTopDp +
+            titleHeightDp +
+            bodyTopDp +
+            bodyHeightDp
+
+    /** 카드가 실제로 필요로 하는 최소 높이(dp) = 상하 패딩 + max(아이콘, 텍스트 기둥) */
+    val requiredHeightDp: Float
+        get() = paddingDp * 2f + maxOf(iconDp, textColumnHeightDp)
+
+    companion object {
+        /** includeFontPadding=true 한 줄 박스(em) */
+        const val LINE_BOX_EM: Float = 1.327f
+        /** includeFontPadding=false 한 줄 박스(em) */
+        const val TIGHT_LINE_EM: Float = 1.171f
+    }
+}
+
+/** v1.3.7: 알림창 높이·폭 자유 조절 + 자동 축소 정책 (순수 Kotlin, JVM 테스트 대상) */
+object NotifCardBook {
+    const val MIN_HEIGHT_DP: Float = 52f
+    const val MAX_HEIGHT_DP: Float = 112f
+    const val DEFAULT_HEIGHT_DP: Float = 80f
+    const val MIN_WIDTH_PCT: Int = 68
+    const val MAX_WIDTH_PCT: Int = 96
+    const val DEFAULT_WIDTH_PCT: Int = 92
+    /** 이 높이 이하이면 자동 컴팩트(배지·시간 숨김, 본문 1줄, 아이콘·글자 축소) */
+    const val COMPACT_MAX_DP: Float = 64f
+    /** 보통 밴드에서 본문 2줄이 들어가는 최소 높이 */
+    const val MEDIUM_TWO_LINE_MIN_DP: Float = 77f
+    /** 큼직 밴드 시작 */
+    const val LARGE_MIN_DP: Float = 96f
+    /** 최대 밴드 시작 (106dp에서 0.3dp 부족 → 107dp) */
+    const val MAX_MIN_DP: Float = 107f
+
+    fun clampHeight(dp: Float): Float = dp.coerceIn(MIN_HEIGHT_DP, MAX_HEIGHT_DP)
+
+    fun clampWidthPct(pct: Int): Int = pct.coerceIn(MIN_WIDTH_PCT, MAX_WIDTH_PCT)
+
+    /** 컴팩트 자동 축소 정책 (높이 ≤ 64dp) */
+    fun isCompact(heightDp: Float): Boolean = clampHeight(heightDp) <= COMPACT_MAX_DP
+
+    fun bandFor(heightDp: Float): NotifBand {
+        val h = clampHeight(heightDp)
+        return when {
+            h <= COMPACT_MAX_DP -> NotifBand.COMPACT
+            h < LARGE_MIN_DP -> NotifBand.MEDIUM
+            h < MAX_MIN_DP -> NotifBand.LARGE
+            else -> NotifBand.MAX
+        }
+    }
+
+    /** 실제 카드 폭(px) = min(기존 여유 폭, 화면폭 × %) — 기존 여백·자유배치·엣지 안전 규칙을 침범하지 않음 */
+    fun cardWidthPx(screenWidthPx: Float, widthPct: Int, expandedMaxPx: Float): Float =
+        minOf(expandedMaxPx, screenWidthPx * clampWidthPct(widthPct) / 100f)
+
+    /** 반지름은 높이의 절반을 넘지 않게 클램프 */
+    fun effectiveRadiusDp(heightDp: Float, radiusDp: Float): Float =
+        minOf(radiusDp.coerceAtLeast(0f), clampHeight(heightDp) / 2f)
+
+    /**
+     * 높이·시스템 글자 크기에 맞는 내용 메트릭을 계산합니다.
+     * 1) 밴드 기본 메트릭  2) 2줄 본문이 넘치면 1줄로  3) 그래도 넘치면 글자 sp 비례 축소(이진 탐색).
+     * 결과는 항상 requiredHeightDp ≤ 높이 를 만족합니다.
+     */
+    fun metrics(heightDp: Float, fontScale: Float = 1f): NotifContentMetrics {
+        val h = clampHeight(heightDp)
+        val k = fontScale.coerceIn(0.85f, 1.6f)
+        val band = bandFor(h)
+        val base = when (band) {
+            NotifBand.COMPACT -> NotifContentMetrics(
+                band = band, paddingDp = 6f, iconDp = 28f, iconPaddingDp = 4f, gapDp = 8f,
+                badgeVisible = false, badgeSp = 9.5f, badgePadVDp = 2f,
+                timeVisible = false, timeSp = 9f,
+                titleSp = 12f, titleTopDp = 2f,
+                bodySp = 11f, bodyMaxLines = 1, bodyTopDp = 1f,
+                fontScale = k, shrink = 1f
+            )
+            NotifBand.MEDIUM -> NotifContentMetrics(
+                band = band, paddingDp = 7f, iconDp = 34f, iconPaddingDp = 5f, gapDp = 10f,
+                badgeVisible = true, badgeSp = 9.5f, badgePadVDp = 2f,
+                timeVisible = true, timeSp = 9f,
+                titleSp = 12.5f, titleTopDp = 2f,
+                bodySp = 10.5f,
+                bodyMaxLines = if (h >= MEDIUM_TWO_LINE_MIN_DP) 2 else 1,
+                bodyTopDp = 1f,
+                fontScale = k, shrink = 1f
+            )
+            NotifBand.LARGE -> NotifContentMetrics(
+                band = band, paddingDp = 11f, iconDp = 42f, iconPaddingDp = 6f, gapDp = 11f,
+                badgeVisible = true, badgeSp = 10.5f, badgePadVDp = 2f,
+                timeVisible = true, timeSp = 10f,
+                titleSp = 14f, titleTopDp = 3f,
+                bodySp = 12f, bodyMaxLines = 2, bodyTopDp = 1f,
+                fontScale = k, shrink = 1f
+            )
+            NotifBand.MAX -> NotifContentMetrics(
+                band = band, paddingDp = 14f, iconDp = 46f, iconPaddingDp = 6f, gapDp = 12f,
+                badgeVisible = true, badgeSp = 11f, badgePadVDp = 3f,
+                timeVisible = true, timeSp = 11f,
+                titleSp = 15f, titleTopDp = 4f,
+                bodySp = 13f, bodyMaxLines = 2, bodyTopDp = 1f,
+                fontScale = k, shrink = 1f
+            )
+        }
+        var m = base
+        if (m.requiredHeightDp > h && m.bodyMaxLines > 1) {
+            m = m.copy(bodyMaxLines = 1)
+        }
+        if (m.requiredHeightDp > h) {
+            // 글자 크기만 비례 축소 (패딩·마진·아이콘 고정) — 이진 탐색으로 0.6~1.0 배율
+            var lo = 0.6f
+            var hi = 1f
+            repeat(14) {
+                val mid = (lo + hi) / 2f
+                if (m.copy(shrink = mid, titleSp = m.titleSp * mid, bodySp = m.bodySp * mid,
+                        badgeSp = m.badgeSp * mid, timeSp = m.timeSp * mid).requiredHeightDp <= h) {
+                    lo = mid
+                } else {
+                    hi = mid
+                }
+            }
+            m = m.copy(
+                shrink = lo,
+                titleSp = m.titleSp * lo,
+                bodySp = m.bodySp * lo,
+                badgeSp = m.badgeSp * lo,
+                timeSp = m.timeSp * lo
+            )
+        }
+        return m
+    }
 }

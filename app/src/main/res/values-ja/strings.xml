@@ -169,6 +169,13 @@
     <string name="video_diag_service_off">検出: サービスがオフです</string>
     <string name="video_diag_placeholder">検出: —</string>
     <!-- v1.3.6: 形・枠線の太さ・展開アニメーション -->
+    <string name="notif_size_group_label">通知カードの厚さ・サイズ調整</string>
+    <string name="notif_size_group_hint">プリセットを押すかスライダーを動かすと、サンプルのKakaoTalk通知がすぐ表示され、見ながら調整できます。極薄はアプリ名・時刻を隠して1行表示になります。</string>
+    <string name="notif_preset_slim">極薄</string>
+    <string name="notif_preset_default">標準</string>
+    <string name="notif_preset_large">大きめ</string>
+    <string name="notif_height_label">カードの高さ</string>
+    <string name="notif_width_label">カードの幅</string>
     <string name="style_group_label">通知の形・展開アニメーション</string>
     <string name="style_group_hint">カプセルの厚み（高さ）は上の「カプセルの太さ」スライダー、縦エッジの幅は⑦カードで調整できます。角の丸みは横カプセル・展開カード・縦エッジのすべてに反映されます。</string>
     <string name="shape_label">形プリセット</string>

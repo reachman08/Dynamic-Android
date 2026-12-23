@@ -169,6 +169,13 @@
     <string name="video_diag_service_off">감지 상태: 서비스가 꺼져 있어요</string>
     <string name="video_diag_placeholder">감지 상태: —</string>
     <!-- v1.3.6: 모양 · 테두리 · 확장 애니메이션 -->
+    <string name="notif_size_group_label">알림창 두께 · 크기 자유 조절</string>
+    <string name="notif_size_group_hint">프리셋을 누르거나 슬라이더를 움직이면 샘플 카카오톡 알림창이 바로 떠서 눈으로 보며 맞출 수 있어요. 초슬림은 앱 이름·시간을 숨기고 한 줄로 보여요.</string>
+    <string name="notif_preset_slim">초슬림</string>
+    <string name="notif_preset_default">기본</string>
+    <string name="notif_preset_large">큼직</string>
+    <string name="notif_height_label">알림창 높이</string>
+    <string name="notif_width_label">알림창 폭</string>
     <string name="style_group_label">알림 모양 · 확장 애니메이션</string>
     <string name="style_group_hint">알약 두께(높이)는 위 ‘알약 두께’ 슬라이더, 세로 엣지 폭은 ⑦ 카드에서 조절해요. 모서리 둥글기는 가로 알약·확장 알림창·세로 엣지에 모두 적용돼요.</string>
     <string name="shape_label">모양 프리셋</string>

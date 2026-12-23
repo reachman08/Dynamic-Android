@@ -40,16 +40,21 @@ class IslandStyleOptionsTest {
         assertEquals(PillShapeStyle.PILL, PillShapeStyle.fromKey("NOPE"))
     }
 
-    // ---------- 테두리 두께 ----------
+    // ---------- 테두리 두께 (v1.3.7: 강조 테두리 1.8배 제거 → 1:1) ----------
 
     @Test
-    fun borderWidth_clampsAndScalesAccent() {
+    fun borderWidth_clampsAndAppliesHonestOneToOne() {
         assertEquals(0f, PillBorderBook.strokeDp(0f, false), 0.001f)
         assertEquals(0f, PillBorderBook.strokeDp(-2f, true), 0.001f)
         assertEquals(1.1f, PillBorderBook.strokeDp(1.1f, false), 0.001f)
-        assertEquals(1.98f, PillBorderBook.strokeDp(1.1f, true), 0.001f)
+        // v1.3.7: 예전 1.98f(1.8배)가 아니라 설정값 그대로 1.1dp
+        assertEquals(1.1f, PillBorderBook.strokeDp(1.1f, true), 0.001f)
+        assertEquals(0.8f, PillBorderBook.strokeDp(0.8f, true), 0.001f)
+        assertEquals(0f, PillBorderBook.strokeDp(0f, true), 0.001f)
         assertEquals(6f, PillBorderBook.strokeDp(99f, false), 0.001f)
+        assertEquals(6f, PillBorderBook.strokeDp(99f, true), 0.001f)
         assertEquals(6f, PillBorderBook.clamp(99f), 0.001f)
+        assertEquals(1.0f, PillBorderBook.DEFAULT_DP, 0.001f)
     }
 
     // ---------- 말풍선 꼬리 기하 ----------
