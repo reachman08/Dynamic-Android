@@ -3,13 +3,16 @@ package com.jihoon.dynamicisland
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
@@ -37,6 +40,8 @@ class BatteryCardView @JvmOverloads constructor(
         color = Color.WHITE
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val cellStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
@@ -48,7 +53,9 @@ class BatteryCardView @JvmOverloads constructor(
     private val bodyRect = RectF()
     private val capRect = RectF()
     private val cellRect = RectF()
-    private val glowRect = RectF()
+    private val strokeRect = RectF()
+    private var sheenShader: LinearGradient? = null
+    private var sheenShaderKey: Int = 0
 
     private val frame = object : Runnable {
         override fun run() {
@@ -138,6 +145,7 @@ class BatteryCardView @JvmOverloads constructor(
         canvas.drawRoundRect(bodyRect, bodyR, bodyR, outlinePaint)
 
         // 3) 세로 칸 10개 — 왼쪽 → 오른쪽, 실제 잔량과 1:1 비례(부분 칸 포함)
+        // v1.3.11: 칸 밖으로 번지던 글로우를 제거하고 간격을 어뜹게 잡아 채워진 칸과 빈 칸이 선명하게 구분됩니다.
         val pad = stroke * 1.9f + batH * 0.075f
         val innerLeft = batLeft + pad
         val innerRight = batRight - pad
@@ -147,31 +155,42 @@ class BatteryCardView @JvmOverloads constructor(
         val innerH = innerBottom - innerTop
         if (innerW > 4f && innerH > 4f) {
             val cells = CELL_COUNT
-            val gap = innerW * 0.022f
+            // 칸 사이 어뜸운 간격 — 휴대폰이 작아도 최소 2dp 를 보장합니다.
+            val gap = max(innerW * 0.026f, 2f * dp)
             val cellW = (innerW - gap * (cells - 1)) / cells
-            val cellR = cellW * 0.30f
+            val cellR = min(cellW * 0.28f, innerH * 0.30f)
             val t = (SystemClock.uptimeMillis() - startTime) / 1000f
             val nextIdx = floor(level / 10f).toInt().coerceIn(0, cells - 1)
+            val outlineW = (1.1f * dp).coerceAtMost(cellW * 0.12f).coerceAtLeast(1f)
+            cellStrokePaint.strokeWidth = outlineW
 
             for (i in 0 until cells) {
                 val left = innerLeft + i * (cellW + gap)
                 cellRect.set(left, innerTop, left + cellW, innerBottom)
                 val frac = ((level - i * 10).coerceIn(0, 10)) / 10f
                 if (frac >= 0.999f) {
-                    drawCell(canvas, main, 1f, cellR, cellW)
+                    drawFilledCell(canvas, main, 1f, cellR)
                 } else if (frac > 0.01f) {
-                    // 부분 칸: 실제 잔량 비율만큼만 잘라서 그림
+                    // 부분 칸: 실제 잔량 비율만큼만 잘라서 그림 (클리핑 범위도 칸 안쪽으로 제한)
                     val saved = canvas.save()
-                    canvas.clipRect(left, innerTop, left + cellW * frac, innerBottom)
-                    drawCell(canvas, main, 1f, cellR, cellW)
+                    canvas.clipRect(cellRect.left, cellRect.top, cellRect.left + cellW * frac, cellRect.bottom)
+                    drawFilledCell(canvas, main, 1f, cellR)
                     canvas.restoreToCount(saved)
                 } else if (charging && i == nextIdx && level < 100) {
-                    // 충전 중: 다음 칸이 부드럽게 점멸/차오름
+                    // 충전 중: 다음 칸만 천천히 차오하듯 점멸(칸 밖으로 나가지 않음)
                     val pulse = 0.5f + 0.5f * sin(t * TWO_PI / 1.15f)
-                    drawCell(canvas, main, 0.14f + 0.42f * pulse, cellR, cellW)
-                } else {
-                    fillPaint.color = withAlpha(0xFFFFFF, 0.06f)
+                    fillPaint.color = withAlpha(main, 0.16f + 0.34f * pulse)
                     canvas.drawRoundRect(cellRect, cellR, cellR, fillPaint)
+                } else {
+                    // 빈 칸: 은은한 씀색 채움 + 안쪽 테두리로 빈 자리를 분명하게 표시
+                    fillPaint.color = withAlpha(0xFFFFFF, 0.05f)
+                    canvas.drawRoundRect(cellRect, cellR, cellR, fillPaint)
+                    strokeRect.set(
+                        cellRect.left + outlineW / 2f, cellRect.top + outlineW / 2f,
+                        cellRect.right - outlineW / 2f, cellRect.bottom - outlineW / 2f
+                    )
+                    cellStrokePaint.color = withAlpha(0xFFFFFF, 0.16f)
+                    canvas.drawRoundRect(strokeRect, (cellR - outlineW / 2f).coerceAtLeast(0f), (cellR - outlineW / 2f).coerceAtLeast(0f), cellStrokePaint)
                 }
             }
         }
@@ -190,18 +209,27 @@ class BatteryCardView @JvmOverloads constructor(
         }
     }
 
-    private fun drawCell(canvas: Canvas, color: Int, brightness: Float, radius: Float, cellW: Float) {
-        val g = cellW * 0.32f
-        glowRect.set(
-            cellRect.left - g,
-            cellRect.top - g * 0.4f,
-            cellRect.right + g,
-            cellRect.bottom + g * 0.4f
-        )
-        fillPaint.color = withAlpha(color, 0.22f * brightness)
-        canvas.drawRoundRect(glowRect, radius + g * 0.5f, radius + g * 0.5f, fillPaint)
-        fillPaint.color = withAlpha(color, 0.96f * brightness)
+    /** v1.3.11: 칸 안쪽만 꽉 채우는 선명한 초록 바 + 위쪽 미세한 광택(칸 밖으로 번지는 글로우 없음). */
+    private fun drawFilledCell(canvas: Canvas, color: Int, brightness: Float, radius: Float) {
+        fillPaint.color = withAlpha(color, brightness)
         canvas.drawRoundRect(cellRect, radius, radius, fillPaint)
+        // 유리 같은 슬림 광택: 칸 상단에만 아주 옅은 흰 하이라이트를 덜어 넣습니다(칸 밖으로 새지 않음).
+        // 그라데이션 셰이더는 칸 높이·위치가 같으면 재사용합니다(충전 펄스 중 할당 0).
+        val top = cellRect.top
+        val bottom = top + cellRect.height() * 0.45f
+        val key = (top.toInt() * 31) xor bottom.toInt()
+        val shader = if (sheenShaderKey == key && sheenShader != null) sheenShader!! else LinearGradient(
+            0f, top, 0f, bottom,
+            withAlpha(0xFFFFFF, 0.14f * brightness), withAlpha(0xFFFFFF, 0f), Shader.TileMode.CLAMP
+        ).also {
+            sheenShader = it
+            sheenShaderKey = key
+        }
+        sheenPaint.shader = shader
+        val saved = canvas.save()
+        canvas.clipRect(cellRect.left, cellRect.top, cellRect.right, bottom)
+        canvas.drawRoundRect(cellRect, radius, radius, sheenPaint)
+        canvas.restoreToCount(saved)
     }
 
     private fun withAlpha(color: Int, alpha: Float): Int {

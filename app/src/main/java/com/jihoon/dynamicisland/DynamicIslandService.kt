@@ -22,6 +22,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.os.Handler
 import android.os.IBinder
@@ -33,6 +34,7 @@ import android.text.format.DateFormat
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -107,6 +109,11 @@ class DynamicIslandService : Service() {
         private const val TRANSIENT_SHOW_MS = 2300L
         private const val IDLE_DEMO_SHOW_MS = 3600L
         private const val DRAG_LONG_PRESS_MS = 380L
+
+        // v1.3.11: 음악 전송 명령이 반영됐는지 확인하는 지연과 미디어 상태 자가 복구 주기
+        private const val TRANSPORT_VERIFY_MS = 450L
+        private const val MEDIA_WATCHDOG_MS = 2000L
+        private const val MEDIA_WATCHDOG_BG_MS = 8000L
 
         private const val BATTERY_CARD_HEIGHT_DP = 132f
         private const val EXPANDED_RADIUS_DP = 26f
@@ -328,6 +335,27 @@ class DynamicIslandService : Service() {
             if (!visible || displayMode != Mode.MEDIA_EXPANDED || mediaInfo == null) return
             updateMediaProgress()
             handler.postDelayed(this, 1000L)
+        }
+    }
+
+    // v1.3.11: 미디어 세션 콜백이 누락되거나 플레이어가 상태 갱신을 늦게 해도 다시 읽어 자가 복구합니다.
+    // 오버레이가 보일 때는 2초, 숨어 있을 때는 8초 간격(백그라운드 배터리 절약).
+    private val mediaWatchdog = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            if (mediaInfo == null) return
+            try {
+                IslandNotificationListener.instance?.refreshNow()
+            } catch (_: Exception) {
+            }
+            if (mediaInfo != null) handler.postDelayed(this, if (visible) MEDIA_WATCHDOG_MS else MEDIA_WATCHDOG_BG_MS)
+        }
+    }
+
+    private val mediaRefreshRunnable = Runnable {
+        try {
+            IslandNotificationListener.instance?.refreshNow()
+        } catch (_: Exception) {
         }
     }
 
@@ -752,9 +780,9 @@ class DynamicIslandService : Service() {
                 return false
             }
         })
-        btnPrev?.setOnClickListener { transport { it.skipToPrevious() } }
+        btnPrev?.setOnClickListener { onSkipTapped(-1) }
         btnPlay?.setOnClickListener { onPlayPauseTapped() }
-        btnNext?.setOnClickListener { transport { it.skipToNext() } }
+        btnNext?.setOnClickListener { onSkipTapped(1) }
         vPlay?.setOnClickListener { onPlayPauseTapped() }
 
         val initW = max(1, dp(prefs.effectivePillWidthDp))
@@ -915,6 +943,8 @@ class DynamicIslandService : Service() {
 
     /** IslandNotificationListener 에서 미디어 세션이 바뀔 때 호출 */
     fun onMediaChanged(info: MediaInfo?) {
+        // v1.3.11: 같은 상태가 다시 오면 UI를 다시 그리지 않습니다(2초 주기 watchdog 재조회와 충돌 방지).
+        if (info != null && info == mediaInfo) return
         // v1.3.8: 음악 감지 — 재생 시작(false→true) 또는 곡/트랙 변경 시에만 N초 등장 후 숨김
         val playing = info?.isPlaying == true
         val key = if (info != null) AutoPeekBook.musicKey(info.packageName, info.title, info.artist) else ""
@@ -922,7 +952,13 @@ class DynamicIslandService : Service() {
         lastMusicPlaying = playing
         if (playing) lastMusicKey = key
         mediaInfo = info
-        if (info == null) userExpanded = false
+        if (info == null) {
+            userExpanded = false
+            handler.removeCallbacks(mediaWatchdog)
+        } else {
+            handler.removeCallbacks(mediaWatchdog)
+            handler.postDelayed(mediaWatchdog, MEDIA_WATCHDOG_MS)
+        }
         if (ev != AutoPeekBook.MusicEvent.NONE && prefs.autoPeekEnabled && prefs.autoPeekMusicEvents && rootView != null) {
             if (!videoHideActive()) startPeek(peekBaseMs())
         }
@@ -1850,6 +1886,14 @@ class DynamicIslandService : Service() {
      */
     private fun verticalBarTargetDp(profile: IslandProfileType): Float {
         val base = prefs.edgeWidthDp.toFloat()
+        // v1.3.11: 세로 엣지의 정사각 이벤트 박스(전송 진행률 "50%"·타이머·시스템 확인)는
+        // 엣지 바 폭 설정과 무관하게 24~36dp 로 캡해 작고 슬림하게 유지합니다.
+        if (profile == IslandProfileType.TRANSFER ||
+            profile == IslandProfileType.TIMER ||
+            profile == IslandProfileType.SYSTEM_EVENT
+        ) {
+            return EdgeEventSizeBook.boxDp(base)
+        }
         return if (profile != IslandProfileType.IDLE && profile != IslandProfileType.MUSIC) {
             max(base + EDGE_EVENT_BOOST_DP, EDGE_EVENT_MIN_W_DP)
                 .coerceAtMost(IslandPrefs.MAX_EDGE_WIDTH.toFloat())
@@ -3097,7 +3141,7 @@ class DynamicIslandService : Service() {
                 vWave?.visibility = View.VISIBLE
                 vWave?.setPlaying(info.isPlaying, Color.WHITE)
                 vPlay?.visibility = View.VISIBLE
-                vPlay?.setImageResource(if (info.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+                vPlay?.setImageResource(mediaPlayIconRes(info.isPlaying))
             }
             IslandProfileType.BATTERY -> {
                 // v1.3.1: 실제 폰 배터리 퍼센트와 1:1 — 5칸 세로 배터리 게이지 + 바로 아래 숫자
@@ -3133,7 +3177,7 @@ class DynamicIslandService : Service() {
                     vWave?.visibility = View.VISIBLE
                     vWave?.setPlaying(info?.isPlaying == true, Color.WHITE)
                     vPlay?.visibility = View.VISIBLE
-                    vPlay?.setImageResource(if (info?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play)
+                    vPlay?.setImageResource(mediaPlayIconRes(info?.isPlaying == true))
                 } else {
                     vStatusDot?.visibility = View.GONE
                     vPercent?.visibility = View.VISIBLE
@@ -3259,8 +3303,7 @@ class DynamicIslandService : Service() {
         mediaTitle?.text = info.title
         mediaArtist?.text = info.artist
         setCircularArt(mediaArt, info.artwork)
-        val playIcon = if (isDemo || info.isPlaying) R.drawable.ic_pause else R.drawable.ic_play
-        btnPlay?.setImageResource(playIcon)
+        btnPlay?.setImageResource(mediaPlayIconRes(info.isPlaying, isDemo))
         val controlAlpha = if (isDemo) 0.35f else 1f
         btnPrev?.alpha = controlAlpha
         btnPlay?.alpha = controlAlpha
@@ -3688,30 +3731,114 @@ class DynamicIslandService : Service() {
     private fun onPlayPauseTapped() {
         if (displayMode == Mode.DEMO_EXPANDED) return
         val info = mediaInfo ?: return
-        val controls = try {
-            info.controller?.transportControls
+        // v1.3.11: 스냅샷(info.isPlaying)이 아니라 컨트롤러의 라이브 재생 상태로 토글합니다.
+        val liveState = try {
+            info.controller?.playbackState?.state
         } catch (_: Exception) {
             null
-        } ?: return
-        try {
-            if (info.isPlaying) controls.pause() else controls.play()
-        } catch (_: Exception) {
+        }
+        val action = MediaSessionPolicy.actionForPlayPause(liveState, info.isPlaying)
+        runTransport(
+            fallbackKeyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            verify = { before, after -> MediaSessionPolicy.playPauseTookEffect(before, after) }
+        ) { controls ->
+            if (action == MediaPlayPauseAction.PAUSE) controls.pause() else controls.play()
         }
     }
 
-    private fun transport(block: (MediaController.TransportControls) -> Unit) {
+    /** 이전(−1)/다음(+1) 곡 버튼 */
+    private fun onSkipTapped(direction: Int) {
         if (displayMode == Mode.DEMO_EXPANDED) return
-        val controls = try {
-            mediaInfo?.controller?.transportControls
+        val key = if (direction > 0) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        runTransport(
+            fallbackKeyCode = key,
+            verify = { before, after -> MediaSessionPolicy.skipTookEffect(before, after) }
+        ) { controls ->
+            if (direction > 0) controls.skipToNext() else controls.skipToPrevious()
+        }
+    }
+
+    private fun mediaPlayIconRes(isPlaying: Boolean, isDemo: Boolean = false): Int =
+        if (MediaSessionPolicy.iconFor(isDemo || isPlaying) == MediaControlIcon.PAUSE) R.drawable.ic_pause
+        else R.drawable.ic_play
+
+    private fun transportSnapshot(c: MediaController?, fallback: MediaInfo?): TransportSnapshot {
+        val state = try {
+            c?.playbackState
         } catch (_: Exception) {
             null
         }
-        if (controls != null) {
+        val md = try {
+            c?.metadata
+        } catch (_: Exception) {
+            null
+        }
+        val title = (md?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: "").trim()
+        val artist = (md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) ?: "").trim()
+        val playing = if (state != null) MediaSessionPolicy.isPlayingState(state.state) else (fallback?.isPlaying == true)
+        return TransportSnapshot(
+            playing = playing,
+            title = title.ifEmpty { fallback?.title ?: "" },
+            artist = artist.ifEmpty { fallback?.artist ?: "" },
+            position = state?.position ?: 0L
+        )
+    }
+
+    /** 시스템 미디어 키 폴백 — 현재 시스템이 고른 활성 미디어 세션에 재생/일시정지·이전/다음을 전달합니다. */
+    private fun dispatchMediaKey(keyCode: Int) {
+        try {
+            val am = getSystemService(AudioManager::class.java) ?: return
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to dispatch media key $keyCode", e)
+        }
+    }
+
+    private fun scheduleMediaRefresh(delayMs: Long) {
+        handler.removeCallbacks(mediaRefreshRunnable)
+        handler.postDelayed(mediaRefreshRunnable, delayMs)
+    }
+
+    /**
+     * v1.3.11: transportControls 로 먼저 보내고(예외 시 즉시 시스템 미디어 키로 폴백),
+     * 450ms 뒤 실제 상태·곡 변화를 확인해 반영되지 않았으면 시스템 미디어 키로 한 번 더 보냅니다.
+     */
+    private fun runTransport(
+        fallbackKeyCode: Int,
+        verify: (TransportSnapshot, TransportSnapshot) -> Boolean,
+        block: (MediaController.TransportControls) -> Unit
+    ) {
+        if (displayMode == Mode.DEMO_EXPANDED) return
+        val info = mediaInfo ?: return
+        val c = info.controller
+        val before = transportSnapshot(c, info)
+        var sent = false
+        if (c != null) {
             try {
-                block(controls)
+                block(c.transportControls)
+                sent = true
             } catch (_: Exception) {
+                sent = false
             }
         }
+        if (!sent) {
+            dispatchMediaKey(fallbackKeyCode)
+            scheduleMediaRefresh(250L)
+            return
+        }
+        handler.postDelayed({
+            val curInfo = mediaInfo
+            val curController = curInfo?.controller ?: c
+            val after = transportSnapshot(curController, curInfo)
+            if (!verify(before, after)) {
+                dispatchMediaKey(fallbackKeyCode)
+            }
+            scheduleMediaRefresh(320L)
+        }, TRANSPORT_VERIFY_MS)
+        scheduleMediaRefresh(180L)
     }
 
     // ------------------------------------------------------------- charging flow

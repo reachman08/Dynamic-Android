@@ -155,6 +155,12 @@ class IslandNotificationListener : NotificationListenerService() {
     private var artCacheKey: String? = null
     private var artCache: Bitmap? = null
 
+    // v1.3.11: 세션별 마지막 상태/메타데이터 변경 시각(elapsedRealtime)과 현재 활성 목록 순서
+    private val lastChangeAt = HashMap<MediaSession.Token, Long>()
+    private var activeOrder: List<MediaSession.Token> = emptyList()
+    private var lastMediaPackage: String = ""
+    private var lastMediaNeedsArt: Boolean = false
+
     /** 현재 떠 있는 '화면 녹화 중' 알림들의 키(pkg|id|tag) 모음 (v1.1.1) */
     private val recordingKeys = HashSet<String>()
 
@@ -292,6 +298,12 @@ class IslandNotificationListener : NotificationListenerService() {
         }
         callbacks.clear()
         controllers.clear()
+        lastChangeAt.clear()
+        activeOrder = emptyList()
+    }
+
+    private fun touchSession(token: MediaSession.Token) {
+        lastChangeAt[token] = SystemClock.elapsedRealtime()
     }
 
     private fun updateControllers(list: List<MediaController>?) {
@@ -307,103 +319,169 @@ class IslandNotificationListener : NotificationListenerService() {
                     }
                 }
                 controllers.remove(token)
+                lastChangeAt.remove(token)
             }
         }
 
         for (c in newList) {
             val token = c.sessionToken
-            if (!controllers.containsKey(token)) {
-                val cb = object : MediaController.Callback() {
-                    override fun onMetadataChanged(metadata: MediaMetadata?) = publishCurrentMedia()
-                    override fun onPlaybackStateChanged(state: PlaybackState?) = publishCurrentMedia()
-                    override fun onSessionDestroyed() {
-                        handler.post { refreshNow() }
-                    }
+            // v1.3.11: 같은 세션(token)은 이미 콜백이 등록된 기존 컨트롤러를 그대로 유지합니다.
+            // (이전 코드는 새 MediaController 인스턴스로 교체하면서 콜백을 다시 등록하지 않아
+            //  onMetadataChanged/onPlaybackStateChanged 가 끊기고 곡·재생 상태가 고착됐습니다.)
+            if (controllers.containsKey(token)) continue
+            val cb = object : MediaController.Callback() {
+                override fun onMetadataChanged(metadata: MediaMetadata?) {
+                    touchSession(token)
+                    publishCurrentMedia()
                 }
-                try {
-                    c.registerCallback(cb, handler)
-                } catch (_: Exception) {
+                override fun onPlaybackStateChanged(state: PlaybackState?) {
+                    touchSession(token)
+                    publishCurrentMedia()
                 }
-                callbacks[token] = cb
+                override fun onSessionDestroyed() {
+                    lastChangeAt.remove(token)
+                    handler.post { refreshNow() }
+                }
             }
+            try {
+                c.registerCallback(cb, handler)
+            } catch (_: Exception) {
+            }
+            callbacks[token] = cb
             controllers[token] = c
+            touchSession(token)
         }
+        // getActiveSessions 는 가장 최근 활성 세션이 앞에 옵니다 — 이 순서를 선택 우선순위의 마지막 기준으로 씁니다.
+        activeOrder = newList.map { it.sessionToken }.filter { controllers.containsKey(it) }
         publishCurrentMedia()
+    }
+
+    private fun titleOf(md: MediaMetadata?): String =
+        (md?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))?.trim().orEmpty()
+
+    private fun artistOf(md: MediaMetadata?): String =
+        (md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM)
+            ?: "").trim()
+
+    private fun hasInlineArtwork(md: MediaMetadata?): Boolean {
+        if (md == null) return false
+        return try {
+            md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null ||
+                md.getBitmap(MediaMetadata.METADATA_KEY_ART) != null ||
+                md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON) != null
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun publishCurrentMedia() {
         publishPlaybackPresence()
-        var chosen: MediaController? = null
-        var fallback: MediaController? = null
 
-        for (c in controllers.values.toList()) {
+        // v1.3.11: 순수 MediaSessionPolicy 로 세션을 고릅니다.
+        // 상태 우선순위(PLAYING > BUFFERING > PAUSED > ... > STOPPED > NONE) → 마지막 변경 시각(최신)
+        // → 활성 목록 순서(최근 활성 세션이 앞) → 아트 유무.
+        val ordered: List<MediaSession.Token> = activeOrder.filter { controllers.containsKey(it) }
+            .ifEmpty { controllers.keys.toList() }
+        val entries = ArrayList<MediaController>()
+        val candidates = ArrayList<MediaSessionCandidate>()
+        val now = SystemClock.elapsedRealtime()
+        for ((idx, token) in ordered.withIndex()) {
+            val c = controllers[token] ?: continue
             val md = try {
                 c.metadata
             } catch (_: Exception) {
                 null
-            } ?: continue
-            val title = (md.getString(MediaMetadata.METADATA_KEY_TITLE)
-                ?: md.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE))?.trim()
-            if (title.isNullOrEmpty()) continue
+            }
             val state = try {
                 c.playbackState?.state
             } catch (_: Exception) {
                 null
             }
-            if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
-                chosen = c
-                break
-            }
-            if (fallback == null) fallback = c
+            if (!lastChangeAt.containsKey(token)) lastChangeAt[token] = now
+            entries.add(c)
+            candidates.add(
+                MediaSessionCandidate(
+                    tokenKey = try {
+                        token.toString()
+                    } catch (_: Exception) {
+                        idx.toString()
+                    },
+                    packageName = try {
+                        c.packageName ?: ""
+                    } catch (_: Exception) {
+                        ""
+                    },
+                    title = titleOf(md),
+                    artist = artistOf(md),
+                    state = state,
+                    listIndex = idx,
+                    lastChangedAtMs = lastChangeAt[token] ?: 0L,
+                    hasArtwork = hasInlineArtwork(md)
+                )
+            )
         }
 
-        val c = chosen ?: fallback
+        val best = MediaSessionPolicy.selectBest(candidates)
+        val bestIndex = if (best == null) -1 else candidates.indexOf(best)
+        val c: MediaController? = if (bestIndex in entries.indices) entries[bestIndex] else null
         if (c == null) {
+            lastMediaPackage = ""
+            lastMediaNeedsArt = false
             artCacheKey = null
             artCache = null
             DynamicIslandService.instance?.onMediaChanged(null)
             return
         }
 
+        val pkg = try {
+            c.packageName ?: ""
+        } catch (_: Exception) {
+            ""
+        }
         val md = try {
             c.metadata
         } catch (_: Exception) {
             null
         }
-        val pkg = c.packageName ?: ""
-        val title = (md?.getString(MediaMetadata.METADATA_KEY_TITLE)
-            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
-            ?: "").trim()
+        val title = titleOf(md)
         if (title.isEmpty()) {
             DynamicIslandService.instance?.onMediaChanged(null)
             return
         }
-        val artist = (md?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
-            ?: md?.getString(MediaMetadata.METADATA_KEY_ALBUM)
-            ?: "").trim()
+        val artist = artistOf(md)
         val duration = md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
         val state = try {
             c.playbackState?.state
         } catch (_: Exception) {
             null
         }
-        val playing = state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
+        val playing = MediaSessionPolicy.isPlayingState(state)
 
-        val artKey = buildString {
-            append(title).append('|').append(artist).append('|')
-            append(md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI) ?: "")
-            append('|').append(md?.getString(MediaMetadata.METADATA_KEY_ART_URI) ?: "")
-            append('|').append(md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI) ?: "")
-        }
-        val art: Bitmap? = if (artKey == artCacheKey) {
+        val albumArtUri = md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+        val artUri = md?.getString(MediaMetadata.METADATA_KEY_ART_URI)
+        val iconUri = md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+        val artKey = MediaSessionPolicy.artKey(
+            pkg, title, artist, albumArtUri, artUri, iconUri, hasInlineArtwork(md)
+        )
+        // v1.3.11: 아트가 없던 결과는 캐시하지 않고(알림 큰 아이콘이 늦게 올 수 있음) 다음에 다시 시도합니다.
+        val art: Bitmap? = if (MediaSessionPolicy.canReuseArtwork(artCacheKey, artKey, artCache != null)) {
             artCache
         } else {
-            loadArtwork(md).also {
+            val loaded = loadArtwork(md) ?: notificationArtwork(c)
+            if (loaded != null) {
                 artCacheKey = artKey
-                artCache = it
+                artCache = loaded
+            } else {
+                artCacheKey = null
+                artCache = null
             }
+            loaded
         }
+        lastMediaPackage = pkg
+        lastMediaNeedsArt = art == null
 
         val appName = getAppLabel(pkg)
         val info = MediaInfo(
@@ -531,9 +609,13 @@ class IslandNotificationListener : NotificationListenerService() {
 
     private fun loadArtwork(md: MediaMetadata?): Bitmap? {
         if (md == null) return null
-        val direct = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-            ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val direct = try {
+            md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: md.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        } catch (_: Exception) {
+            null
+        }
         if (direct != null) return direct.scaledDown(320)
 
         val uriKeys = listOf(
@@ -542,20 +624,88 @@ class IslandNotificationListener : NotificationListenerService() {
             MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI
         )
         for (key in uriKeys) {
-            val s = md.getString(key) ?: continue
             try {
-                val uri = Uri.parse(s)
-                val scheme = uri.scheme ?: continue
-                if (scheme == "content" || scheme == "android.resource" || scheme == "file") {
-                    val bmp = contentResolver.openInputStream(uri)?.use { input ->
-                        BitmapFactory.decodeStream(input)
-                    }
-                    if (bmp != null) return bmp.scaledDown(320)
-                }
+                val bmp = decodeArtworkUri(md.getString(key))
+                if (bmp != null) return bmp.scaledDown(320)
             } catch (_: Exception) {
             }
         }
         return null
+    }
+
+    private fun decodeArtworkUri(raw: String?): Bitmap? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val uri = Uri.parse(raw)
+            when (uri.scheme) {
+                "content", "android.resource", "file" -> contentResolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(input)
+                }
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * v1.3.11: 세션 메타데이터에 앨범아트가 없을 때 같은 세션(또는 같은 패키지)의 MediaStyle 알림
+     * 큰 아이콘(EXTRA_LARGE_ICON_BIG / EXTRA_LARGE_ICON / EXTRA_PICTURE)에서 앨범아트를 가져옵니다.
+     */
+    private fun notificationArtwork(c: MediaController): Bitmap? {
+        val list = try {
+            activeNotifications
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val token = try {
+            c.sessionToken
+        } catch (_: Exception) {
+            null
+        }
+        val pkg = try {
+            c.packageName
+        } catch (_: Exception) {
+            null
+        }
+        var samePkgFallback: Bitmap? = null
+        for (sbn in list) {
+            try {
+                if (sbn == null) continue
+                val n = sbn.notification ?: continue
+                val ex = n.extras ?: continue
+                val nToken = try {
+                    ex.getParcelable(Notification.EXTRA_MEDIA_SESSION, MediaSession.Token::class.java)
+                } catch (_: Exception) {
+                    null
+                }
+                val matchesToken = token != null && nToken != null && nToken == token
+                val sameSession = nToken == null || token == null || nToken == token
+                val matchesPkg = pkg != null && sbn.packageName == pkg && sameSession
+                if (!matchesToken && !matchesPkg) continue
+                val bmp = largeArtOf(n, ex) ?: continue
+                if (matchesToken) return bmp.scaledDown(320)
+                if (samePkgFallback == null) samePkgFallback = bmp.scaledDown(320)
+            } catch (_: Exception) {
+            }
+        }
+        return samePkgFallback
+    }
+
+    private fun largeArtOf(n: Notification, ex: Bundle): Bitmap? {
+        val direct = try {
+            ex.getParcelable(Notification.EXTRA_LARGE_ICON_BIG, Bitmap::class.java)
+                ?: ex.getParcelable(Notification.EXTRA_LARGE_ICON, Bitmap::class.java)
+                ?: ex.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)
+        } catch (_: Exception) {
+            null
+        }
+        if (direct != null) return direct
+        return try {
+            drawableToBitmap(n.getLargeIcon()?.loadDrawable(this), dp(192))
+        } catch (_: Exception) {
+            null
+        }
     }
 
     // ------------------------------------------------------------- notifications
@@ -569,7 +719,17 @@ class IslandNotificationListener : NotificationListenerService() {
             // 0) (v1.1.1) 화면 녹화 추적은 다른 필터보다 먼저 합니다.
             trackRecordingNotification(sb, n)
             // v1.3.5: 알림 기반 영상 재생 신호(L4) 갱신 — 시스템의 activeNotifications 가 갱신된 뒤 읽도록 잠시 뒤에 실행
-            handler.post { try { publishPlaybackPresence() } catch (_: Exception) {} }
+            // v1.3.11: 아트가 없던 미디어 앱 알림이 새로 뜨면(앨범아트 큰 아이콘) 미디어 정보를 다시 읽습니다.
+            handler.post {
+                try {
+                    publishPlaybackPresence()
+                } catch (_: Exception) {
+                }
+                try {
+                    if (lastMediaNeedsArt && pkg == lastMediaPackage) publishCurrentMedia()
+                } catch (_: Exception) {
+                }
+            }
 
             // 1) 자기 자신의 포그라운드 서비스 알림은 무시
             if (pkg == packageName) return

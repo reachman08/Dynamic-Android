@@ -1,10 +1,10 @@
 {
-  "latestVersionCode": 15,
-  "latestVersionName": "1.3.10",
+  "latestVersionCode": 16,
+  "latestVersionName": "1.3.11",
   "apkUrl": "https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk",
-  "sha256": "16288c1ac37a0444c0e067c30cea66356b301f65c213fa401bbc6f8e39abef0d",
-  "releasedAt": "2026-12-23T18:50:00+09:00",
-  "notes_ko": "① LINE 일본어 메시지 알림이 오면 1.5초 동안 잠깐 보류해요 (일본어 깜빡임 0)\n② 그 사이 번역봇(LINE韓国語通訳)의 한국어 번역이 오면 한국어를 곧바로 표시! (기존에 일본어가 떠 있었어도 같은 방 알림이 한국어로 바로 교체)\n③ 1.5초 안에 번역이 없으면(봇 없는 1:1 방 등) 보류해 둔 일본어 원문을 그대로 표시\n④ 한국어 메시지·번역은 대기 없이 항상 먼저 표시\n⑤ 일본어·한국어 판별과 번역봇 감지는 모두 휴대폰 안에서만 처리 — 외부 번역 서버 없음\n⑥ 기존 기능(Auto-Peek·알림창 조절·음악 카드·9개 언어·캐릭터팩 v3·인앱 업데이트) 그대로",
-  "notes_en": "1) Japanese LINE message alerts are held for 1.5 s (no Japanese flicker)\n2) If the translator bot (LINE韓国語通訳) posts the Korean translation in that window, Korean is shown immediately — replacing any Japanese alert already on screen for the same chat\n3) If no translation arrives within 1.5 s (e.g. 1:1 chat without the bot), the held Japanese original is shown as before\n4) Korean messages/translations always show first without waiting\n5) Japanese/Korean detection and bot matching run entirely on the phone — no external translation server\n6) All existing features kept",
-  "notes_ja": "① LINEの日本語メッセージ通知は1.5秒だけ保留（日本語のちらつきゼロ）\n② その間に翻訳ボット（LINE韓国語通訳）の韓国語訳が届けば韓国語をすぐ表示（既に日本語通知が出ていても同じトークの通知を韓国語に即差し替え）\n③ 1.5秒以内に翻訳が来なければ（ボットのない1対1トークなど）保留した日本語原文をそのまま表示\n④ 韓国語メッセージ・翻訳は待たずに常に優先表示\n⑤ 日本語/韓国語の判定と翻訳ボット検出はすべて端末内で処理 — 外部翻訳サーバーなし\n⑥ 既存機能（Auto-Peek・通知サイズ・音楽カード・9言語・キャラクターパックv3・アプリ内更新）はそのまま"
+  "sha256": "8574a109024ccabcefad788c953e350c16842a1633e4c605b8f016afb89400b6",
+  "releasedAt": "2026-12-24T05:08:00+09:00",
+  "notes_ko": "① 음악 미니플레이어가 실제 플레이어의 현재 곡·재생 상태와 1:1로 동기화돼요 (이전 곡으로 고착되던 문제 수정)\n② 앨범아트 표시 수정 — 세션에 아트가 없으면 알림 큰 아이콘에서 가져와요 (회색 ♪ 수정)\n③ 재생/일시정지·이전/다음 버튼이 정상 작동해요 — 실제 재생 상태로 토글하고, 플레이어가 반응하지 않으면 시스템 미디어 키로 자동 폴백\n④ 배터리 카드 10칸 — 칸 밖으로 번지던 초록 글로우를 없애고 어두운 간격을 또렷하게 (채워진 칸·빈 칸이 선명하게 구분)\n⑤ 화면 왼쪽의 초록 \"50%\" 진행 사각형을 작게 (24~36dp 로 캡) — 예전처럼 슬림하게\n⑥ 기존 기능(LINE 한국어 우선·Auto-Peek·음악 카드·9개 언어·캐릭터팩 v3·인앱 업데이트) 그대로",
+  "notes_en": "1) Music mini-player now stays in sync with the real player's current track and play state (fixes stale track)\n2) Album art fix — falls back to the MediaStyle notification large icon when the session has no artwork (no more grey ♪)\n3) Play/pause, prev and next buttons work — toggles from live state and falls back to system media keys if the session ignores it\n4) Battery card 10 cells — removed glow bleeding outside cells and made dark gaps crisp (filled/empty cells clearly separated)\n5) Green \"50%\" progress square on the left edge is small again (capped 24-36dp)\n6) All existing features kept",
+  "notes_ja": "① 音楽ミニプレーヤーが実際のプレーヤーの現在曲・再生状態と1:1同期（古い曲で固まる不具合を修正）\n② アルバムアート表示を修正 — セッションにアートが無い場合は通知のラージアイコンから取得（灰色の♪を修正）\n③ 再生/一時停止・前へ/次へボタンが正常動作 — ライブ状態でトグルし、反応が無い場合はシステムメディアキーに自動フォールバック\n④ バッテリーカード10マス — マス外へのグローにじみを除去し、暗い隙間をくっきり（充填/空のマスを明確に区別）\n⑤ 画面左の緑「50%」進行スクエアを小さく（24〜36dpにキャップ）— 以前のようにスリムに\n⑥ 既存機能（LINE韓国語優先・Auto-Peek・音楽カード・9言語・キャラクターv3・アプリ内更新）はそのまま"
 }
