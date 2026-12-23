@@ -58,10 +58,27 @@ class MainActivity : Activity() {
     private lateinit var seekY: SeekBar
     private lateinit var seekScale: SeekBar
     private lateinit var seekThickness: SeekBar
+    private lateinit var seekEdgeWidth: SeekBar
+    private lateinit var seekEdgeLength: SeekBar
+    private lateinit var seekEdgeMargin: SeekBar
+    private lateinit var seekCorner: SeekBar
+    private lateinit var seekAlpha: SeekBar
     private lateinit var txtValueX: TextView
     private lateinit var txtValueY: TextView
     private lateinit var txtValueScale: TextView
     private lateinit var txtValueThickness: TextView
+    private lateinit var txtValueEdgeWidth: TextView
+    private lateinit var txtValueEdgeLength: TextView
+    private lateinit var txtValueEdgeMargin: TextView
+    private lateinit var txtValueCorner: TextView
+    private lateinit var txtValueAlpha: TextView
+    private lateinit var switchIdleAutoDim: Switch
+    private lateinit var switchBorderGlow: Switch
+    private lateinit var btnSlot1Save: TextView
+    private lateinit var btnSlot1Load: TextView
+    private lateinit var btnSlot2Save: TextView
+    private lateinit var btnSlot2Load: TextView
+    private lateinit var btnResetDefaults: TextView
     private lateinit var switchHideWhenIdle: Switch
     private lateinit var switchHideInCapture: Switch
     private lateinit var switchDragToMove: Switch
@@ -97,10 +114,27 @@ class MainActivity : Activity() {
         seekY = findViewById(R.id.seekY)
         seekScale = findViewById(R.id.seekScale)
         seekThickness = findViewById(R.id.seekThickness)
+        seekEdgeWidth = findViewById(R.id.seekEdgeWidth)
+        seekEdgeLength = findViewById(R.id.seekEdgeLength)
+        seekEdgeMargin = findViewById(R.id.seekEdgeMargin)
+        seekCorner = findViewById(R.id.seekCorner)
+        seekAlpha = findViewById(R.id.seekAlpha)
         txtValueX = findViewById(R.id.txtValueX)
         txtValueY = findViewById(R.id.txtValueY)
         txtValueScale = findViewById(R.id.txtValueScale)
         txtValueThickness = findViewById(R.id.txtValueThickness)
+        txtValueEdgeWidth = findViewById(R.id.txtValueEdgeWidth)
+        txtValueEdgeLength = findViewById(R.id.txtValueEdgeLength)
+        txtValueEdgeMargin = findViewById(R.id.txtValueEdgeMargin)
+        txtValueCorner = findViewById(R.id.txtValueCorner)
+        txtValueAlpha = findViewById(R.id.txtValueAlpha)
+        switchIdleAutoDim = findViewById(R.id.switchIdleAutoDim)
+        switchBorderGlow = findViewById(R.id.switchBorderGlow)
+        btnSlot1Save = findViewById(R.id.btnSlot1Save)
+        btnSlot1Load = findViewById(R.id.btnSlot1Load)
+        btnSlot2Save = findViewById(R.id.btnSlot2Save)
+        btnSlot2Load = findViewById(R.id.btnSlot2Load)
+        btnResetDefaults = findViewById(R.id.btnResetDefaults)
         switchHideWhenIdle = findViewById(R.id.switchHideWhenIdle)
         switchHideInCapture = findViewById(R.id.switchHideInCapture)
         switchDragToMove = findViewById(R.id.switchDragToMove)
@@ -153,6 +187,35 @@ class MainActivity : Activity() {
         }
         switchVideoHideNotifications.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingUi) prefs.videoHideNotifications = isChecked
+        }
+
+        // v1.3.1: 엣지 패널 자유 조절 + 유휴 반투명·테두리 글로우
+        switchIdleAutoDim.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.idleAutoDim = isChecked
+        }
+        switchBorderGlow.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.borderGlow = isChecked
+        }
+        btnSlot1Save.text = getString(R.string.btn_slot_save, 1)
+        btnSlot1Load.text = getString(R.string.btn_slot_load, 1)
+        btnSlot2Save.text = getString(R.string.btn_slot_save, 2)
+        btnSlot2Load.text = getString(R.string.btn_slot_load, 2)
+        btnSlot1Save.setOnClickListener {
+            prefs.saveSlot(1)
+            Toast.makeText(this, getString(R.string.toast_slot_saved, 1), Toast.LENGTH_SHORT).show()
+            refreshUi()
+        }
+        btnSlot2Save.setOnClickListener {
+            prefs.saveSlot(2)
+            Toast.makeText(this, getString(R.string.toast_slot_saved, 2), Toast.LENGTH_SHORT).show()
+            refreshUi()
+        }
+        btnSlot1Load.setOnClickListener { loadSlotWithToast(1) }
+        btnSlot2Load.setOnClickListener { loadSlotWithToast(2) }
+        btnResetDefaults.setOnClickListener {
+            prefs.resetAppearanceDefaults()
+            Toast.makeText(this, R.string.toast_reset_done, Toast.LENGTH_SHORT).show()
+            refreshUi()
         }
 
         btnTestNotification.setOnClickListener { showNotificationTestDialog() }
@@ -214,6 +277,51 @@ class MainActivity : Activity() {
             setter = { prefs.pillHeightDp = it },
             format = { getString(R.string.value_dp, it) }
         )
+        bindSlider(
+            seekEdgeWidth, txtValueEdgeWidth,
+            IslandPrefs.MIN_EDGE_WIDTH, IslandPrefs.MAX_EDGE_WIDTH,
+            getter = { prefs.edgeWidthDp },
+            setter = { prefs.edgeWidthDp = it },
+            format = { getString(R.string.value_dp, it) }
+        )
+        bindSlider(
+            seekEdgeLength, txtValueEdgeLength,
+            IslandPrefs.MIN_EDGE_LENGTH, IslandPrefs.MAX_EDGE_LENGTH,
+            getter = { prefs.edgeLengthDp },
+            setter = { prefs.edgeLengthDp = it },
+            format = { getString(R.string.value_dp, it) }
+        )
+        bindSlider(
+            seekEdgeMargin, txtValueEdgeMargin,
+            IslandPrefs.MIN_EDGE_MARGIN, IslandPrefs.MAX_EDGE_MARGIN,
+            getter = { prefs.edgeMarginDp },
+            setter = { prefs.edgeMarginDp = it },
+            format = { getString(R.string.value_dp, it) }
+        )
+        bindSlider(
+            seekCorner, txtValueCorner,
+            IslandPrefs.MIN_CORNER_PCT, IslandPrefs.MAX_CORNER_PCT,
+            getter = { prefs.cornerRadiusPct },
+            setter = { prefs.cornerRadiusPct = it },
+            format = { getString(R.string.value_percent, it) }
+        )
+        bindSlider(
+            seekAlpha, txtValueAlpha,
+            IslandPrefs.MIN_ALPHA_PCT, IslandPrefs.MAX_ALPHA_PCT,
+            getter = { prefs.pillAlphaPct },
+            setter = { prefs.pillAlphaPct = it },
+            format = { getString(R.string.value_percent, it) }
+        )
+    }
+
+    private fun loadSlotWithToast(slot: Int) {
+        val ok = prefs.loadSlot(slot)
+        Toast.makeText(
+            this,
+            getString(if (ok) R.string.toast_slot_loaded else R.string.toast_slot_empty, slot),
+            Toast.LENGTH_SHORT
+        ).show()
+        if (ok) refreshUi()
     }
 
     private fun bindSlider(
@@ -254,6 +362,21 @@ class MainActivity : Activity() {
             .coerceIn(0, IslandPrefs.MAX_PILL_SCALE - IslandPrefs.MIN_PILL_SCALE)
         seekThickness.progress = (prefs.pillHeightDp - IslandPrefs.MIN_PILL_HEIGHT)
             .coerceIn(0, IslandPrefs.MAX_PILL_HEIGHT - IslandPrefs.MIN_PILL_HEIGHT)
+        txtValueEdgeWidth.text = getString(R.string.value_dp, prefs.edgeWidthDp)
+        txtValueEdgeLength.text = getString(R.string.value_dp, prefs.edgeLengthDp)
+        txtValueEdgeMargin.text = getString(R.string.value_dp, prefs.edgeMarginDp)
+        txtValueCorner.text = getString(R.string.value_percent, prefs.cornerRadiusPct)
+        txtValueAlpha.text = getString(R.string.value_percent, prefs.pillAlphaPct)
+        seekEdgeWidth.progress = (prefs.edgeWidthDp - IslandPrefs.MIN_EDGE_WIDTH)
+            .coerceIn(0, IslandPrefs.MAX_EDGE_WIDTH - IslandPrefs.MIN_EDGE_WIDTH)
+        seekEdgeLength.progress = (prefs.edgeLengthDp - IslandPrefs.MIN_EDGE_LENGTH)
+            .coerceIn(0, IslandPrefs.MAX_EDGE_LENGTH - IslandPrefs.MIN_EDGE_LENGTH)
+        seekEdgeMargin.progress = (prefs.edgeMarginDp - IslandPrefs.MIN_EDGE_MARGIN)
+            .coerceIn(0, IslandPrefs.MAX_EDGE_MARGIN - IslandPrefs.MIN_EDGE_MARGIN)
+        seekCorner.progress = (prefs.cornerRadiusPct - IslandPrefs.MIN_CORNER_PCT)
+            .coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
+        seekAlpha.progress = (prefs.pillAlphaPct - IslandPrefs.MIN_ALPHA_PCT)
+            .coerceIn(0, IslandPrefs.MAX_ALPHA_PCT - IslandPrefs.MIN_ALPHA_PCT)
     }
 
     // ------------------------------------------------------- v1.3.0 placement chips
@@ -453,6 +576,8 @@ class MainActivity : Activity() {
         switchAutoHideVideo.isChecked = prefs.autoHideInVideo
         switchAutoHideLandscape.isChecked = prefs.autoHideInLandscape
         switchVideoHideNotifications.isChecked = prefs.videoHideNotifications
+        switchIdleAutoDim.isChecked = prefs.idleAutoDim
+        switchBorderGlow.isChecked = prefs.borderGlow
         updatingUi = false
 
         updateValueLabels()

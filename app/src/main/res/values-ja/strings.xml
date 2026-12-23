@@ -172,4 +172,29 @@
     <string name="timer_label">タイマー</string>
     <string name="transfer_done">完了</string>
     <string name="navigation_label">ナビ</string>
+
+    <!-- v1.3.1: エッジパネル自由調整 + 追加の自律性 -->
+    <string name="section_edge_free">⑦ エッジパネル自由調整</string>
+    <string name="edge_free_hint">縦型エッジパネルの幅・長さ・余白・角丸・透明度を固定値なしで自由に調整できます。変更はすぐに反映され、非常に細くすると数字は自動で隠れて色付きのリング/バーだけが残ります。</string>
+    <string name="slider_edge_width">エッジ幅（厚み）</string>
+    <string name="slider_edge_length">エッジ長さ（高さ）</string>
+    <string name="slider_edge_margin">画面端の余白</string>
+    <string name="slider_corner_radius">角丸の丸み</string>
+    <string name="slider_pill_alpha">透明度</string>
+    <string name="pref_idle_auto_dim">待機時に自動半透明</string>
+    <string name="pref_idle_auto_dim_desc">5秒間操作がないと設定した透明度の45%までやわらかく薄くなり、タッチ・通知・再生の変化で即座に明るく戻ります。</string>
+    <string name="pref_border_glow">枠のグロー強調</string>
+    <string name="pref_border_glow_desc">ピルとエッジパネルの外周を、現在のプロフィールのアクセントカラー（ブランド色・エメラルドなど）でやわらかく光らせます。</string>
+    <string name="slot_label">マイプリセット スロット 1・2</string>
+    <string name="slot_hint">現在の配置・幅・長さ・余白・角丸・透明度・厚みをスロットに保存し、ボタンひとつで切り替えられます。</string>
+    <string name="btn_slot_save">スロット %1$d に保存</string>
+    <string name="btn_slot_load">スロット %1$d を読込</string>
+    <string name="toast_slot_saved">スロット %1$d に現在の設定を保存しました</string>
+    <string name="toast_slot_loaded">スロット %1$d の設定を読み込みました</string>
+    <string name="toast_slot_empty">スロット %1$d にはまだ保存された設定がありません</string>
+    <string name="btn_reset_defaults">デフォルトに戻す</string>
+    <string name="toast_reset_done">エッジパネルと形状の設定をデフォルトに戻しました</string>
+    <string name="battery_charging">充電中</string>
+    <string name="battery_discharging">使用中（放電）</string>
+    <string name="battery_full">満充電</string>
 </resources>

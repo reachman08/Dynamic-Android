@@ -91,14 +91,21 @@ class DynamicIslandService : Service() {
         private const val DRAG_LONG_PRESS_MS = 380L
 
         private const val MEDIA_CARD_HEIGHT_DP = 148f
+        private const val BATTERY_CARD_HEIGHT_DP = 132f
         private const val EXPANDED_RADIUS_DP = 26f
         private const val EXPANDED_MAX_WIDTH_DP = 400f
         private const val EXPANDED_SIDE_MARGIN_DP = 12f
 
-        // v1.3.0 세로 엣지 패널 슬림 바 (요청 22~26dp 범위 → 24dp)
-        private const val EDGE_BAR_W_DP = 24f
-        private const val EDGE_BAR_H_DP = 104f
+        // v1.3.1: 세로 엣지 패널 폭·길이 고정 상수 해제(IslandPrefs.edgeWidthDp / edgeLengthDp 사용)
         private const val EDGE_EXPANDED_MAX_W_DP = 330f
+        // v1.3.1: 엣지 바 최소 터치 폭(바가 아주 얇아도 화면 안쪽으로 터치 여유를 확보)
+        private const val EDGE_MIN_TOUCH_W_DP = 36f
+        // v1.3.1: 세로 엣지 패널 이벤트 모프 확장 — 평소 슬림 두께에서 +12dp(최소 36dp)로 부드럽게 두꺼워짐
+        private const val EDGE_EVENT_BOOST_DP = 12f
+        private const val EDGE_EVENT_MIN_W_DP = 36f
+        // v1.3.1: 유휴 자동 반투명 (5초 무조작 → 설정 투명도의 45%)
+        private const val IDLE_DIM_DELAY_MS = 5000L
+        private const val IDLE_DIM_FACTOR = 0.45f
         private const val DUAL_BUBBLE_D_DP = 30f
         private const val DUAL_BUBBLE_GAP_DP = 6f
 
@@ -132,8 +139,8 @@ class DynamicIslandService : Service() {
         )
     }
 
-    private enum class Mode { HIDDEN, IDLE, COMPACT, MEDIA_EXPANDED, NOTIF_EXPANDED, DEMO_EXPANDED }
-    private enum class Cat { NONE, COMPACT, VCOMPACT, MEDIA, NOTIF }
+    private enum class Mode { HIDDEN, IDLE, COMPACT, MEDIA_EXPANDED, NOTIF_EXPANDED, DEMO_EXPANDED, BATTERY_EXPANDED }
+    private enum class Cat { NONE, COMPACT, VCOMPACT, MEDIA, NOTIF, BATTERY }
     private data class TransientEvent(val profile: IslandProfileType, val label: String, val sub: String = "")
 
     private lateinit var prefs: IslandPrefs
@@ -153,11 +160,13 @@ class DynamicIslandService : Service() {
     private var verticalCompact: LinearLayout? = null
     private var vStatusDot: View? = null
     private var vArt: ImageView? = null
+    private var vBattery: BatteryGaugeView? = null
     private var vWave: WaveformView? = null
     private var vBolt: ImageView? = null
     private var vPercent: TextView? = null
     private var vPlay: ImageButton? = null
     private var mediaExpanded: LinearLayout? = null
+    private var batteryCard: BatteryCardView? = null
     private var mediaArt: ImageView? = null
     private var mediaTitle: TextView? = null
     private var mediaArtist: TextView? = null
@@ -190,6 +199,7 @@ class DynamicIslandService : Service() {
     private var notification: NotifInfo? = null
     private var chargingLevel: Int? = null
     private var userExpanded: Boolean = false
+    private var batteryExpanded: Boolean = false
     private var demoActive: Boolean = false
     private var demoProfileIndex: Int = -1
     private var lastCharging: Boolean = false
@@ -198,6 +208,17 @@ class DynamicIslandService : Service() {
     /** v1.1.1: 화면 녹화가 진행 중이면 알약을 완전히 숨김 */
     @Volatile
     private var screenRecordingActive: Boolean = IslandNotificationListener.isScreenRecordingActive
+
+    // v1.3.1: 유휴 자동 반투명 상태
+    private var idleDimmed: Boolean = false
+    private val idleDimRunnable = object : Runnable {
+        override fun run() {
+            if (prefs.idleAutoDim && visible && displayMode != Mode.HIDDEN) {
+                idleDimmed = true
+                applyMode(resetIdle = false)
+            }
+        }
+    }
 
     // ---- v1.3.0 상태 ----
     private var videoPlaying: Boolean = false
@@ -221,6 +242,7 @@ class DynamicIslandService : Service() {
 
     // 애니메이터와 타이머
     private var sizeAnimator: ValueAnimator? = null
+    private var edgeMorphAnimator: ValueAnimator? = null
     private var hideAnimator: ValueAnimator? = null
     private var emergeAnimator: ValueAnimator? = null
     private var chargingPercentAnimator: ValueAnimator? = null
@@ -258,6 +280,7 @@ class DynamicIslandService : Service() {
             sizeAnimator?.cancel(); sizeAnimator = null
             emergeAnimator?.cancel(); emergeAnimator = null
             hideAnimator?.cancel(); hideAnimator = null
+            edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
             morphView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
     }
@@ -268,7 +291,6 @@ class DynamicIslandService : Service() {
             applyMode()
         }
     }
-
     // v1.3.0 수신기들 (권한 추가 없음)
     private val ringerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -485,6 +507,7 @@ class DynamicIslandService : Service() {
         verticalCompact = v.findViewById(R.id.verticalCompact)
         vStatusDot = v.findViewById(R.id.vStatusDot)
         vArt = v.findViewById(R.id.vArt)
+        vBattery = v.findViewById(R.id.vBattery)
         vWave = v.findViewById(R.id.vWave)
         vBolt = v.findViewById(R.id.vBolt)
         vPercent = v.findViewById(R.id.vPercent)
@@ -503,8 +526,17 @@ class DynamicIslandService : Service() {
         notifTitle = v.findViewById(R.id.notifTitle)
         notifBody = v.findViewById(R.id.notifBody)
         notifTime = v.findViewById(R.id.notifTime)
+        batteryCard = v.findViewById(R.id.batteryCard)
 
         vWave?.vertical = true
+
+        // v1.3.1: 엣지 패널 배터리 % 텍스트는 한 줄·폭 안에 고정
+        vPercent?.let {
+            it.isSingleLine = true
+            it.ellipsize = android.text.TextUtils.TruncateAt.END
+            it.gravity = Gravity.CENTER
+            it.maxLines = 1
+        }
 
         val ovalOutline = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
@@ -534,6 +566,7 @@ class DynamicIslandService : Service() {
                         dragTapCancelled = false
                         dragMoved = false
                         draggingNow = false
+                        noteUserActivity()
                         if (prefs.dragToMove) handler.postDelayed(dragLongPressRunnable, DRAG_LONG_PRESS_MS)
                         return true
                     }
@@ -663,6 +696,7 @@ class DynamicIslandService : Service() {
         val sameKey = info.key.isNotEmpty() && info.key == prevKey
         notification = info
         demoActive = false
+        batteryExpanded = false
         chargingTimeout?.let { handler.removeCallbacks(it) }
         chargingTimeout = null
         if (chargingLevel != null) {
@@ -783,8 +817,10 @@ class DynamicIslandService : Service() {
         }
         if (vhide) return Mode.HIDDEN
         if (transient != null) return Mode.COMPACT
-        if (chargingLevel != null) return Mode.COMPACT
-        if (lowBatteryLevel != null) return Mode.COMPACT
+        // v1.3.1: 배터리 상태 알약을 터치하면 배터리 충전 상태 카드로 확장
+        if (chargingLevel != null || lowBatteryLevel != null) {
+            return if (batteryExpanded) Mode.BATTERY_EXPANDED else Mode.COMPACT
+        }
         if (demoActive) return Mode.DEMO_EXPANDED
         val m = mediaInfo
         if (m != null) {
@@ -798,6 +834,7 @@ class DynamicIslandService : Service() {
         Mode.HIDDEN, Mode.IDLE -> IslandProfileType.IDLE
         Mode.MEDIA_EXPANDED, Mode.DEMO_EXPANDED -> IslandProfileType.MUSIC
         Mode.NOTIF_EXPANDED -> notification?.profile ?: IslandProfileType.MESSAGING
+        Mode.BATTERY_EXPANDED -> IslandProfileType.BATTERY
         Mode.COMPACT -> when {
             notification != null -> {
                 val n = notification!!
@@ -815,11 +852,18 @@ class DynamicIslandService : Service() {
         }
     }
 
-    private fun applyMode() {
+    private fun applyMode(resetIdle: Boolean = true) {
         val root = rootView ?: return
         applyCapturePolicy()
         val mode = computeMode()
         displayMode = mode
+
+        // v1.3.1: 유휴 자동 반투명 — 상태 변화가 있으면 밝게 복귀하고 5초 타이머를 다시 시작
+        if (resetIdle) idleDimmed = false
+        handler.removeCallbacks(idleDimRunnable)
+        if (prefs.idleAutoDim && mode != Mode.HIDDEN) {
+            handler.postDelayed(idleDimRunnable, IDLE_DIM_DELAY_MS)
+        }
 
         if (mode == Mode.HIDDEN) {
             handler.removeCallbacks(progressTicker)
@@ -835,11 +879,12 @@ class DynamicIslandService : Service() {
         val profile = resolveProfile(mode)
         currentProfile = profile
         val vertical = prefs.isVerticalOrientation
-        val lowBattery = mode == Mode.COMPACT && lowBatteryLevel != null && chargingLevel == null &&
+        val lowBattery = (mode == Mode.COMPACT || mode == Mode.BATTERY_EXPANDED) && lowBatteryLevel != null && chargingLevel == null &&
             notification == null && transient == null
         val dual = mode == Mode.COMPACT && !vertical && notification?.profile == IslandProfileType.TIMER &&
             notifCollapsed && mediaInfo?.isPlaying == true
-        val expanded = mode == Mode.MEDIA_EXPANDED || mode == Mode.DEMO_EXPANDED || mode == Mode.NOTIF_EXPANDED
+        val expanded = mode == Mode.MEDIA_EXPANDED || mode == Mode.DEMO_EXPANDED || mode == Mode.NOTIF_EXPANDED ||
+            mode == Mode.BATTERY_EXPANDED
         val displayProfile = if (dual) IslandProfileType.MUSIC else profile
         val spec = IslandMorphProfiles.spec(displayProfile, lowBattery)
         val notifProfile = notification?.profile ?: profile
@@ -848,12 +893,14 @@ class DynamicIslandService : Service() {
         val targetCat = when {
             mode == Mode.MEDIA_EXPANDED || mode == Mode.DEMO_EXPANDED -> Cat.MEDIA
             mode == Mode.NOTIF_EXPANDED -> Cat.NOTIF
+            mode == Mode.BATTERY_EXPANDED -> Cat.BATTERY
             vertical -> Cat.VCOMPACT
             else -> Cat.COMPACT
         }
 
         applyContentSizes(mode, notifProfile, notifSpec, displayProfile)
 
+        val cornerScale = prefs.cornerRadiusPct / 100f
         var targetW: Float
         var targetH: Float
         var targetRadius: Float
@@ -862,23 +909,31 @@ class DynamicIslandService : Service() {
             Cat.COMPACT -> {
                 targetW = if (spec.compactWidthDp > 0f) dpF(spec.compactWidthDp) else dpF(prefs.effectivePillWidthDp.toFloat())
                 targetH = if (spec.compactHeightDp > 0f) dpF(spec.compactHeightDp) else dpF(prefs.pillHeightDp.toFloat())
-                targetRadius = if (spec.compactRadiusDp >= 0f) dpF(spec.compactRadiusDp) else targetH / 2f
+                val naturalRadius = if (spec.compactRadiusDp >= 0f) dpF(spec.compactRadiusDp) else targetH / 2f
+                targetRadius = naturalRadius * cornerScale
                 if (dual) reserve = dpF(DUAL_BUBBLE_GAP_DP) + dpF(DUAL_BUBBLE_D_DP)
             }
             Cat.VCOMPACT -> {
-                targetW = dpF(EDGE_BAR_W_DP)
+                // v1.3.1: 폭·길이·모서리 둥글기를 사용자 슬라이더 값으로 자유롭게 (이벤트 시 살짝 두꺼워지는 모프 boost 포함)
+                targetW = dpF(verticalBarTargetDp(displayProfile))
                 targetH = edgeBarHeightPx()
-                targetRadius = targetW / 2f
+                targetRadius = (targetW / 2f) * cornerScale
             }
             Cat.MEDIA -> {
                 targetW = expandedWidthPx(IslandProfileType.MUSIC)
                 targetH = dpF(MEDIA_CARD_HEIGHT_DP)
-                targetRadius = dpF(EXPANDED_RADIUS_DP)
+                targetRadius = dpF(EXPANDED_RADIUS_DP) * cornerScale
             }
             Cat.NOTIF -> {
                 targetW = expandedWidthPx(notifProfile)
                 targetH = dpF(notifSpec.expandedHeightDp)
-                targetRadius = dpF(notifSpec.expandedRadiusDp)
+                targetRadius = dpF(notifSpec.expandedRadiusDp) * cornerScale
+            }
+            Cat.BATTERY -> {
+                // v1.3.1: 배터리 상태 알약을 터치해 확장한 큰 배터리 카드
+                targetW = expandedWidthPx(displayProfile)
+                targetH = dpF(BATTERY_CARD_HEIGHT_DP)
+                targetRadius = dpF(28f) * cornerScale
             }
             Cat.NONE -> return
         }
@@ -914,9 +969,24 @@ class DynamicIslandService : Service() {
             sizeAnimator?.cancel(); sizeAnimator = null
             emergeAnimator?.cancel(); emergeAnimator = null
             hideAnimator?.cancel(); hideAnimator = null
+            // v1.3.1: 세로 엣지 패널은 프로필 이벤트(배터리 등)에 따라 폭이 달라지므로
+            // 바뀔 때 120Hz 모프로 부드럽게 두꺼워지고/수축합니다 (requestLayout 없음)
+            if (targetCat == Cat.VCOMPACT &&
+                (abs(targetW - currentW) > 1f || abs(targetH - currentH) > 1f)
+            ) {
+                edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
+                showCategoryNow(targetCat)
+                resetContentTransforms()
+                currentExpanded = expanded
+                animateVerticalResize(targetW, targetH, targetRadius, strokeAccent, reserve)
+                updateTicker()
+                return
+            }
+            edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
             showCategoryNow(targetCat)
             resetContentTransforms()
-            setWindowRest(targetW + reserve, targetH)
+            val windowW = if (targetCat == Cat.VCOMPACT) max(targetW, edgeTouchWindowW()) else targetW + reserve
+            setWindowRest(windowW, targetH)
             updateMorph(targetW, targetH, targetRadius, 0f, frameCx(targetW, reserve), strokeAccent, alpha = 1f)
             currentExpanded = expanded
             updateTicker()
@@ -927,6 +997,7 @@ class DynamicIslandService : Service() {
         sizeAnimator?.cancel(); sizeAnimator = null
         emergeAnimator?.cancel(); emergeAnimator = null
         hideAnimator?.cancel(); hideAnimator = null
+        edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
         currentCat = targetCat
         currentExpanded = expanded
         animateMorphTo(fromCat, targetCat, targetW, targetH, targetRadius, strokeAccent, reserve)
@@ -998,7 +1069,12 @@ class DynamicIslandService : Service() {
                 }
             }
             IslandProfileType.BATTERY -> {
-                if (lowBattery) {
+                if (targetCat == Cat.VCOMPACT || targetCat == Cat.BATTERY) {
+                    // v1.3.1: 세로 엣지 패널은 5칸 게이지, 확장 카드는 BatteryCardView 가 진행률을 보여 주므로 외곽 링은 끔
+                    ringProgress = -1f
+                    ringColor = spec.accent
+                    glowAlpha = if (lowBattery) 0.30f else 0.22f
+                } else if (lowBattery) {
                     ringProgress = (lowBatteryLevel ?: 0).coerceIn(0, 100) / 100f
                     ringColor = 0xFFFF453A.toInt()
                     glowAlpha = 0.34f
@@ -1041,7 +1117,9 @@ class DynamicIslandService : Service() {
             ringColor = ringColor,
             ringStrokeDp = if (targetCat == Cat.VCOMPACT) 2f else 3f,
             checkVisible = showCheck,
-            checkColor = IslandMorphProfiles.spec(IslandProfileType.SYSTEM_EVENT).accent
+            checkColor = IslandMorphProfiles.spec(IslandProfileType.SYSTEM_EVENT).accent,
+            borderGlow = prefs.borderGlow,
+            borderGlowColor = accent
         )
 
         // 분리 원형 보조 버블 (타이머 + 미디어 동시 활동)
@@ -1077,17 +1155,140 @@ class DynamicIslandService : Service() {
     ) {
         val pillW = max(1, dp(prefs.effectivePillWidthDp))
         val pillH = max(1, dp(prefs.pillHeightDp))
-        val barW = max(1, dpF(EDGE_BAR_W_DP).toInt())
+        val barWDp = verticalBarTargetDp(displayProfile)
+        val barW = max(1, dpF(barWDp).toInt())
         val barH = max(1, edgeBarHeightPx().toInt())
         val mediaW = max(1, expandedWidthPx(IslandProfileType.MUSIC).toInt())
         val mediaH = max(1, dpF(MEDIA_CARD_HEIGHT_DP).toInt())
         val notifW = max(1, expandedWidthPx(notifProfile).toInt())
         val notifH = max(1, dpF(notifSpec.expandedHeightDp).toInt())
+        val batW = max(1, expandedWidthPx(displayProfile).toInt())
+        val batH = max(1, dpF(BATTERY_CARD_HEIGHT_DP).toInt())
         val align = edgeAlignForContent()
         applyContentSize(compactContent, pillW, pillH, 0)
-        applyContentSize(verticalCompact, barW, barH, 0)
+        // v1.3.1: 엣지 바는 왼/오른쪽 가장자리에 붙고, 최소 터치 폭만큼 넓은 창 안에서 같은 가장자리에 정렬
+        applyContentSize(verticalCompact, barW, barH, align)
+        applyVerticalContentScale(barW, barH, barWDp)
         applyContentSize(mediaExpanded, mediaW, mediaH, align)
         applyContentSize(notifExpanded, notifW, notifH, align)
+        applyContentSize(batteryCard, batW, batH, align)
+    }
+
+    /**
+     * v1.3.1: 세로 엣지 패널의 목표 폭(dp).
+     * 평소(IDLE·MUSIC)에는 사용자 슬라이더 값 그대로, 이벤트/모프 프로필(배터리·전송·타이머·알림 등)이
+     * 표시될 때는 +12dp(최소 36dp)로 살짝 두꺼워져 아이콘·숫자가 선뚜하게 보입니다.
+     */
+    private fun verticalBarTargetDp(profile: IslandProfileType): Float {
+        val base = prefs.edgeWidthDp.toFloat()
+        return if (profile != IslandProfileType.IDLE && profile != IslandProfileType.MUSIC) {
+            max(base + EDGE_EVENT_BOOST_DP, EDGE_EVENT_MIN_W_DP)
+                .coerceAtMost(IslandPrefs.MAX_EDGE_WIDTH.toFloat())
+        } else {
+            base
+        }
+    }
+
+    /**
+     * v1.3.1: 세로 엣지 패널 폭/길이 변경을 120Hz 모프로 부드럽게 전환(탄성 확장, 부드러운 수축).
+     * setMorph() 만 호출하고 requestLayout / updateViewLayout 은 시작할 때 한 번만 일어남.
+     */
+    private fun animateVerticalResize(
+        toW: Float,
+        toH: Float,
+        toRadius: Float,
+        stroke: Int?,
+        reserve: Float
+    ) {
+        val fromW = max(1f, currentW)
+        val fromH = max(1f, currentH)
+        val fromR = if (currentRadius > 0f) currentRadius else fromW / 2f
+        setWindowBox(fromW, fromH, toW, toH, reserve)
+        updateMorph(fromW, fromH, fromR, 0f, frameCx(fromW, reserve), stroke, alpha = 1f)
+        val widening = toW > fromW + 0.5f || toH > fromH + 0.5f
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = if (widening) 300L else 240L
+        anim.interpolator = if (widening) {
+            OvershootInterpolator(0.65f)
+        } else {
+            PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+        }
+        anim.addUpdateListener { va ->
+            val t = va.animatedValue as Float
+            val tc = t.coerceIn(0f, 1f)
+            val w = lerpF(fromW, toW, t)
+            val h = lerpF(fromH, toH, t)
+            val r = lerpF(fromR, toRadius, tc)
+            updateMorph(w, h, r, 0f, frameCx(w, reserve), stroke, alpha = 1f)
+        }
+        var cancelled = false
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (edgeMorphAnimator === animation) edgeMorphAnimator = null
+                if (cancelled) return
+                applyMode()
+            }
+        })
+        edgeMorphAnimator = anim
+        anim.start()
+    }
+
+    /**
+     * v1.3.1: 세로 엣지 패널 내부 요소를 폭 구간에 맞춰 반응형으로 조정합니다.
+     * - 폭 < 20dp(슬림): 상태점·축소 아트·축소 파형만 (숫자·재생 버튼·번개는 configureVerticalCompact 에서 숨김)
+     * - 폭 20~29dp(좁음): 아트 13dp·파형 8x20dp·재생 버튼 14dp, % 기호 생략
+     * - 폭 ≥ 30dp: 기본 크기
+     */
+    private fun applyVerticalContentScale(barW: Int, barH: Int, wDp: Float) {
+        val slim = wDp < 20f
+        val narrow = wDp < 30f
+        val dotPx = dpF(if (slim) (wDp * 0.30f).coerceIn(3f, 5f) else 5f).toInt().coerceAtLeast(1)
+        val artPx = dpF(if (slim) (wDp * 0.62f).coerceIn(8f, 13f) else if (narrow) 13f else 16f).toInt().coerceAtLeast(1)
+        val waveWPx = dpF(if (slim) (wDp * 0.38f).coerceIn(4f, 8f) else if (narrow) 8f else 10f).toInt().coerceAtLeast(1)
+        val waveMaxH = dp(if (slim) 14 else if (narrow) 20 else 24)
+        val waveHPx = if (slim) {
+            (barH * 0.22f).toInt().coerceIn(dp(6), waveMaxH).coerceAtLeast(dp(6))
+        } else {
+            minOf(waveMaxH, max(dp(8), barH / 2))
+        }
+        val boltPx = dp(if (narrow) 10 else 12)
+        val playPx = dp(if (narrow) 14 else 18)
+        val padV = dp(if (slim) 2 else 4)
+        verticalCompact?.setPadding(0, padV, 0, padV)
+        setChildSize(vStatusDot, dotPx, dotPx, 0)
+        setChildSize(vArt, artPx, artPx, dp(if (slim) 1 else 3))
+        setChildSize(vWave, waveWPx, waveHPx, dp(if (slim) 1 else 3))
+        // v1.3.1: 5칸 배터리 게이지 — 폭에 맞춘 비율(가로:세로 = 1:1.55), 길이 안으로 clamp
+        val gaugeWPx = dpF((wDp * 0.62f).coerceIn(9f, 30f)).toInt().coerceAtLeast(1)
+        val gaugeHpx = min(dpF((wDp * 0.62f * 1.55f).coerceIn(14f, 46f)).toInt(), max(dp(14), barH / 2))
+        setChildSize(vBattery, gaugeWPx, gaugeHpx.coerceAtLeast(dp(12)), dp(2))
+        setChildSize(vBolt, boltPx, boltPx, dp(2))
+        setChildSize(vPlay, playPx, playPx, dp(2))
+        // vPercent: 패널 폭에 고정해 텍스트가 폭 밖으로 튀어나오지 않게 함
+        vPercent?.let { tv ->
+            val lp = tv.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null && (lp.width != barW || lp.height != LinearLayout.LayoutParams.WRAP_CONTENT)) {
+                lp.width = barW
+                lp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+                lp.topMargin = dp(1)
+                tv.layoutParams = lp
+            }
+        }
+    }
+
+    private fun setChildSize(view: View?, w: Int, h: Int, topMargin: Int) {
+        if (view == null) return
+        val lp = view.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (lp.width == w && lp.height == h && lp.topMargin == topMargin && lp.gravity == Gravity.CENTER_HORIZONTAL) return
+        lp.width = w
+        lp.height = h
+        lp.topMargin = topMargin
+        lp.gravity = Gravity.CENTER_HORIZONTAL
+        view.layoutParams = lp
     }
 
     private fun edgeAlignForContent(): Int = when (prefs.placement) {
@@ -1096,11 +1297,16 @@ class DynamicIslandService : Service() {
         else -> 0
     }
 
-    /** 세로 엣지 패널 높이(px). 너무 작아지면 내용이 넘치므로 최소 88dp. */
+    /** v1.3.1: 세로 엣지 패널 길이(px). 사용자 길이 슬라이더 dp 를 그대로 쓰고 화면 높이 안으로 clamp. */
     private fun edgeBarHeightPx(): Float {
-        val scale = prefs.pillScalePct / 100f
-        return max(dpF(88f), dpF(EDGE_BAR_H_DP * scale))
+        val sh = screenHeightPx().toFloat()
+        val maxH = (sh - dpF(24f)).coerceAtLeast(dpF(60f))
+        return dpF(prefs.edgeLengthDp.toFloat()).coerceIn(dpF(60f), maxH)
     }
+
+    /** v1.3.1: 엣지 바가 아주 얇아도 화면 안쪽으로 36dp 터치 영역을 확보하기 위한 최소 창 폭(px). */
+    private fun edgeTouchWindowW(): Float =
+        min(dpF(EDGE_MIN_TOUCH_W_DP), (screenWidthPx() - dp(prefs.edgeMarginDp) * 2).toFloat()).coerceAtLeast(dpF(24f))
 
     private fun applyContentSize(view: View?, w: Int, h: Int, align: Int = 0) {
         if (view == null) return
@@ -1140,7 +1346,7 @@ class DynamicIslandService : Service() {
             stroke = strokeColor,
             strokePx = strokePx,
             fill = Color.BLACK,
-            alpha = alpha
+            alpha = (alpha * pillAlphaScale()).coerceIn(0f, 1f)
         )
         currentW = w
         currentH = h
@@ -1157,7 +1363,7 @@ class DynamicIslandService : Service() {
         val root = rootView
         val ww = windowWidth()
         val wh = windowHeight()
-        val compactW = if (prefs.isVerticalOrientation) dpF(EDGE_BAR_W_DP) else dpF(prefs.effectivePillWidthDp.toFloat())
+        val compactW = if (prefs.isVerticalOrientation) dpF(verticalBarTargetDp(currentProfile)) else dpF(prefs.effectivePillWidthDp.toFloat())
         val compactH = if (prefs.isVerticalOrientation) edgeBarHeightPx() else dpF(prefs.pillHeightDp.toFloat())
         val fallbackDot = dpF(DOT_SIZE_DP).coerceAtMost(minOf(compactW, compactH)).coerceAtLeast(dpF(8f))
 
@@ -1229,6 +1435,7 @@ class DynamicIslandService : Service() {
         hideAnimator?.cancel(); hideAnimator = null
         emergeAnimator?.cancel(); emergeAnimator = null
         sizeAnimator?.cancel(); sizeAnimator = null
+        edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
 
         visible = true
         root.visibility = View.VISIBLE
@@ -1314,8 +1521,8 @@ class DynamicIslandService : Service() {
         } else {
             dpF(EXPANDED_RADIUS_DP)
         }
-        val fromExpanded = fromCat == Cat.MEDIA || fromCat == Cat.NOTIF
-        val toExpanded = toCat == Cat.MEDIA || toCat == Cat.NOTIF
+        val fromExpanded = fromCat == Cat.MEDIA || fromCat == Cat.NOTIF || fromCat == Cat.BATTERY
+        val toExpanded = toCat == Cat.MEDIA || toCat == Cat.NOTIF || toCat == Cat.BATTERY
         val fromView = viewFor(fromCat)
         val toView = viewFor(toCat)
 
@@ -1414,6 +1621,7 @@ class DynamicIslandService : Service() {
         sizeAnimator?.cancel(); sizeAnimator = null
         emergeAnimator?.cancel(); emergeAnimator = null
         hideAnimator?.cancel(); hideAnimator = null
+        edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
         v.animate().cancel()
         mv.setBubble(false, 0f, 0f, 0f, 0, -1f)
 
@@ -1508,11 +1716,12 @@ class DynamicIslandService : Service() {
     }
 
     private fun categoryViews(): List<Pair<Cat, View>> {
-        val list = ArrayList<Pair<Cat, View>>(4)
+        val list = ArrayList<Pair<Cat, View>>(5)
         compactContent?.let { list.add(Cat.COMPACT to it) }
         verticalCompact?.let { list.add(Cat.VCOMPACT to it) }
         mediaExpanded?.let { list.add(Cat.MEDIA to it) }
         notifExpanded?.let { list.add(Cat.NOTIF to it) }
+        batteryCard?.let { list.add(Cat.BATTERY to it) }
         return list
     }
 
@@ -1521,6 +1730,7 @@ class DynamicIslandService : Service() {
         Cat.VCOMPACT -> verticalCompact
         Cat.MEDIA -> mediaExpanded
         Cat.NOTIF -> notifExpanded
+        Cat.BATTERY -> batteryCard
         Cat.NONE -> null
     }
 
@@ -1582,15 +1792,16 @@ class DynamicIslandService : Service() {
     private fun computeWindowXy(w: Int, h: Int): Pair<Int, Int> {
         val sw = screenWidthPx()
         val sh = screenHeightPx()
+        val marginPx = dp(prefs.edgeMarginDp)
         var x: Int
         var y: Int
         when (prefs.placement) {
             IslandPrefs.PLACEMENT_EDGE_LEFT -> {
-                x = 0
+                x = marginPx
                 y = (prefs.posYRatio * sh).toInt() - h / 2
             }
             IslandPrefs.PLACEMENT_EDGE_RIGHT -> {
-                x = sw - w
+                x = sw - w - marginPx
                 y = (prefs.posYRatio * sh).toInt() - h / 2
             }
             IslandPrefs.PLACEMENT_FREE -> {
@@ -1637,7 +1848,7 @@ class DynamicIslandService : Service() {
         var boxW = (maxW * BOX_MARGIN_FACTOR).toInt() + margin
         var boxH = (maxH * BOX_MARGIN_FACTOR).toInt() + margin
         if (prefs.placement == IslandPrefs.PLACEMENT_EDGE_LEFT || prefs.placement == IslandPrefs.PLACEMENT_EDGE_RIGHT) {
-            boxW = min(boxW, screenWidthPx())
+            boxW = min(boxW, screenWidthPx() - dp(prefs.edgeMarginDp))
             boxH = min(boxH, screenHeightPx())
         }
         setWindowLayout(boxW, boxH)
@@ -1663,7 +1874,8 @@ class DynamicIslandService : Service() {
         val sw = screenWidthPx().toFloat()
         val isEdge = prefs.placement == IslandPrefs.PLACEMENT_EDGE_LEFT || prefs.placement == IslandPrefs.PLACEMENT_EDGE_RIGHT
         if (isEdge) {
-            return min(sw - dpF(16f), dpF(EDGE_EXPANDED_MAX_W_DP)).coerceAtLeast(dpF(160f))
+            val marginPx = dpF(prefs.edgeMarginDp.toFloat())
+            return min(sw - marginPx * 2f - dpF(8f), dpF(EDGE_EXPANDED_MAX_W_DP)).coerceAtLeast(dpF(160f))
         }
         val maxW = if (profile == IslandProfileType.NAVIGATION) 380f else EXPANDED_MAX_WIDTH_DP
         val base = if (profile == IslandProfileType.MUSIC) {
@@ -1675,6 +1887,25 @@ class DynamicIslandService : Service() {
     }
 
     private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    /** v1.3.1: 사용자 투명도(%) × 유휴 딤(0.45) 을 곱한 최종 알파 배율. */
+    private fun pillAlphaScale(): Float {
+        val user = prefs.pillAlphaPct / 100f
+        val dim = if (prefs.idleAutoDim && idleDimmed) IDLE_DIM_FACTOR else 1f
+        return (user * dim).coerceIn(0.05f, 1f)
+    }
+
+    /** v1.3.1: 터치 시 유휴 딤 해제 및 5초 타이머 재시작 */
+    private fun noteUserActivity() {
+        if (!prefs.idleAutoDim) return
+        handler.removeCallbacks(idleDimRunnable)
+        if (idleDimmed) {
+            idleDimmed = false
+            if (rootView != null) applyMode()
+        } else if (visible && displayMode != Mode.HIDDEN) {
+            handler.postDelayed(idleDimRunnable, IDLE_DIM_DELAY_MS)
+        }
+    }
 
     private data class CameraCircle(val cx: Float, val cy: Float, val diameter: Float)
 
@@ -1746,8 +1977,22 @@ class DynamicIslandService : Service() {
                 val n = notification
                 if (n != null) configureNotification(n)
             }
+            Mode.BATTERY_EXPANDED -> configureBatteryCard()
             else -> {}
         }
+    }
+
+    /** v1.3.1: 배터리 상태 알약을 터치해 펼친 카드 — 실제 휴대폰 배터리 잔량과 1:1 */
+    private fun configureBatteryCard() {
+        val lowBattery = lowBatteryLevel != null && chargingLevel == null && notification == null && transient == null
+        val level = if (lowBattery) (lowBatteryLevel ?: lastBatteryLevel) else (chargingLevel ?: lastBatteryLevel)
+        val charging = !lowBattery && chargingLevel != null
+        val status = when {
+            charging && level >= 100 -> getString(R.string.battery_full)
+            charging -> getString(R.string.battery_charging)
+            else -> getString(R.string.battery_discharging)
+        }
+        batteryCard?.setBattery(level, charging, status)
     }
 
     private fun configureHorizontalCompact(
@@ -1872,6 +2117,11 @@ class DynamicIslandService : Service() {
         lowBattery: Boolean
     ) {
         val spec = IslandMorphProfiles.spec(profile, lowBattery)
+        // v1.3.1: 폭 구간별 반응형 — 좁으면 % 생략·작은 폰트, 아주 얇으면 숫자·재생·번개 숨김
+        // 이벤트 시 +12dp 확장해서 배터리·숫자를 선명하게 보여줌
+        val wDp = verticalBarTargetDp(profile)
+        val slim = wDp < 20f
+        val narrow = wDp < 30f
         vStatusDot?.visibility = View.VISIBLE
         vStatusDot?.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -1879,12 +2129,13 @@ class DynamicIslandService : Service() {
         }
         vArt?.visibility = View.GONE
         vArt?.clearColorFilter()
+        vBattery?.visibility = View.GONE
         vWave?.visibility = View.GONE
         vWave?.setPlaying(false)
         vBolt?.visibility = View.GONE
         vPercent?.visibility = View.GONE
         vPlay?.visibility = View.GONE
-        vPercent?.textSize = 9f
+        vPercent?.textSize = if (narrow) 7.5f else 9f
         if (mode == Mode.HIDDEN) return
 
         when (profile) {
@@ -1899,14 +2150,15 @@ class DynamicIslandService : Service() {
                 vPlay?.setImageResource(if (info.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
             }
             IslandProfileType.BATTERY -> {
-                val level = if (lowBattery) (lowBatteryLevel ?: 0) else (chargingLevel ?: 0)
-                if (!lowBattery) {
-                    vBolt?.visibility = View.VISIBLE
-                    vBolt?.setColorFilter(spec.accent)
-                }
+                // v1.3.1: 실제 폰 배터리 퍼센트와 1:1 — 5칸 세로 배터리 게이지 + 바로 아래 숫자
+                val level = if (lowBattery) (lowBatteryLevel ?: lastBatteryLevel) else (chargingLevel ?: lastBatteryLevel)
+                vStatusDot?.visibility = View.GONE
+                vBattery?.visibility = View.VISIBLE
+                vBattery?.setBattery(level, charging = !lowBattery)
                 vPercent?.visibility = View.VISIBLE
-                vPercent?.text = "$level%"
-                vPercent?.setTextColor(if (lowBattery) 0xFFFF453A.toInt() else spec.accent)
+                vPercent?.textSize = if (narrow) 7.5f else 9f
+                vPercent?.text = edgePercentText(level, narrow)
+                vPercent?.setTextColor(if (lowBattery) BatteryGaugeView.COLOR_LOW else 0xFFF2F5F7.toInt())
             }
             IslandProfileType.TRANSFER -> {
                 if (transferDone) {
@@ -1915,8 +2167,11 @@ class DynamicIslandService : Service() {
                     vArt?.setImageResource(R.drawable.ic_check)
                     vArt?.setColorFilter(spec.accent)
                 } else {
+                    // 정원 링이 진행률을 보여 주므로 상태점은 숨기고 숫자만 깔끔하게
+                    vStatusDot?.visibility = View.GONE
                     vPercent?.visibility = View.VISIBLE
-                    vPercent?.text = "${notification?.progress?.coerceIn(0, 100) ?: 0}%"
+                    vPercent?.textSize = if (narrow) 7.5f else 9f
+                    vPercent?.text = edgePercentText(notification?.progress?.coerceIn(0, 100) ?: 0, narrow)
                     vPercent?.setTextColor(spec.accent)
                 }
             }
@@ -1930,8 +2185,9 @@ class DynamicIslandService : Service() {
                     vPlay?.visibility = View.VISIBLE
                     vPlay?.setImageResource(if (info?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play)
                 } else {
+                    vStatusDot?.visibility = View.GONE
                     vPercent?.visibility = View.VISIBLE
-                    vPercent?.textSize = 8f
+                    vPercent?.textSize = if (narrow) 7f else 8f
                     vPercent?.text = notification?.body?.takeIf { it.isNotBlank() } ?: getString(R.string.timer_label)
                     vPercent?.setTextColor(spec.accent)
                 }
@@ -1955,7 +2211,17 @@ class DynamicIslandService : Service() {
                 vArt?.setColorFilter(spec.accent)
             }
         }
+        // v1.3.1: 아주 얇은 폭(< 20dp)에서는 숫자·재생 버튼·번개 숨기고 색상 진행 바/링만 (배터리 아이콘은 유지)
+        if (slim) {
+            vPercent?.visibility = View.GONE
+            vPlay?.visibility = View.GONE
+            vBolt?.visibility = View.GONE
+        }
     }
+
+    /** v1.3.1: 폭이 좁으면 % 기호를 생략해 엣지 패널 폭 밖으로 텍스트가 튀지 않게 함 */
+    private fun edgePercentText(value: Int, narrow: Boolean): String =
+        if (narrow) value.toString() else "$value%"
 
     private fun setCompactIcon(res: Int, color: Int) {
         val art = compactArt ?: return
@@ -2203,6 +2469,10 @@ class DynamicIslandService : Service() {
                             launchPendingIntent(n.pendingIntent)
                         }
                     }
+                } else if (chargingLevel != null || lowBatteryLevel != null) {
+                    // v1.3.1: 배터리 상태 알약 터치 → 큰 배터리 상태 카드로 확장
+                    batteryExpanded = true
+                    applyMode()
                 } else if (mediaInfo != null) {
                     userExpanded = true
                     applyMode()
@@ -2210,6 +2480,10 @@ class DynamicIslandService : Service() {
             }
             Mode.MEDIA_EXPANDED -> {
                 userExpanded = false
+                applyMode()
+            }
+            Mode.BATTERY_EXPANDED -> {
+                batteryExpanded = false
                 applyMode()
             }
             Mode.DEMO_EXPANDED -> {
@@ -2224,7 +2498,10 @@ class DynamicIslandService : Service() {
             }
             else -> {
                 // COMPACT with charging/transient/idle → nothing
-                if (notification == null && transient == null && chargingLevel == null && lowBatteryLevel == null) {
+                if (chargingLevel != null || lowBatteryLevel != null) {
+                    batteryExpanded = true
+                    applyMode()
+                } else if (notification == null && transient == null) {
                     if (mediaInfo != null) {
                         userExpanded = true
                         applyMode()
@@ -2305,10 +2582,15 @@ class DynamicIslandService : Service() {
             val r = Runnable {
                 lowBatteryTimeout = null
                 lowBatteryLevel = null
+                batteryExpanded = false
                 applyMode()
             }
             lowBatteryTimeout = r
             handler.postDelayed(r, LOW_BATTERY_SHOW_MS)
+            applyMode()
+        } else if (!charging && lowBatteryLevel != null && level in 1..20 && level != lowBatteryLevel) {
+            // v1.3.1: 저전력 표시 중에도 실제 폰 배터리 값과 1:1 유지
+            lowBatteryLevel = level
             applyMode()
         }
 
@@ -2317,6 +2599,7 @@ class DynamicIslandService : Service() {
                 chargingTimeout?.let { handler.removeCallbacks(it) }
                 chargingTimeout = null
                 chargingLevel = null
+                batteryExpanded = false
                 stopBolt()
                 chargingPercentAnimator?.cancel()
                 applyMode()
@@ -2347,10 +2630,12 @@ class DynamicIslandService : Service() {
         }
         chargingLevel = level
         lastCountedLevel = Int.MIN_VALUE
+        batteryExpanded = false
         chargingTimeout?.let { handler.removeCallbacks(it) }
         val r = Runnable {
             chargingTimeout = null
             chargingLevel = null
+            batteryExpanded = false
             stopBolt()
             chargingPercentAnimator?.cancel()
             applyMode()
@@ -2362,6 +2647,7 @@ class DynamicIslandService : Service() {
 
     private fun showLowBatteryDemo(level: Int) {
         lowBatteryLevel = level
+        batteryExpanded = false
         lowBatteryTimeout?.let { handler.removeCallbacks(it) }
         val r = Runnable {
             lowBatteryTimeout = null
@@ -2384,6 +2670,7 @@ class DynamicIslandService : Service() {
         chargingTimeout = null
         transientTimeout?.let { handler.removeCallbacks(it) }
         transient = null
+        batteryExpanded = false
         if (chargingLevel != null) {
             chargingLevel = null
             stopBolt()
@@ -2423,6 +2710,7 @@ class DynamicIslandService : Service() {
         lowBatteryTimeout?.let { handler.removeCallbacks(it) }
         lowBatteryTimeout = null
         lowBatteryLevel = null
+        batteryExpanded = false
         demoActive = false
         userExpanded = false
     }
@@ -2488,8 +2776,8 @@ class DynamicIslandService : Service() {
                     getString(R.string.timer_label), "03:00"
                 )
             )
-            5 -> showCharging(72)
-            6 -> showLowBatteryDemo(15)
+            5 -> showCharging(BatteryReceiver.readBatteryPercent(this))
+            6 -> showLowBatteryDemo(BatteryReceiver.readBatteryPercent(this))
             7 -> onNotificationReceived(
                 syntheticNotif(
                     IslandProfileType.SYSTEM_EVENT, getString(R.string.app_name_confirm),
@@ -2619,6 +2907,11 @@ class DynamicIslandService : Service() {
         } catch (_: Exception) {
         }
         sizeAnimator = null
+        try {
+            edgeMorphAnimator?.cancel()
+        } catch (_: Exception) {
+        }
+        edgeMorphAnimator = null
         try {
             chargingPercentAnimator?.cancel()
         } catch (_: Exception) {

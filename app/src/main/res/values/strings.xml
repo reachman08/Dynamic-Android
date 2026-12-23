@@ -172,4 +172,29 @@
     <string name="timer_label">Timer</string>
     <string name="transfer_done">Done</string>
     <string name="navigation_label">Navigation</string>
+
+    <!-- v1.3.1: Edge panel freedom + extra autonomy -->
+    <string name="section_edge_free">⑦ Edge panel freedom</string>
+    <string name="edge_free_hint">Adjust the vertical edge panel\'s width, length, edge gap, corner rounding and transparency with no fixed values. Changes apply instantly; at very slim widths numbers hide automatically and only the colored ring/bar stays.</string>
+    <string name="slider_edge_width">Edge width (thickness)</string>
+    <string name="slider_edge_length">Edge length (height)</string>
+    <string name="slider_edge_margin">Screen edge gap</string>
+    <string name="slider_corner_radius">Corner rounding</string>
+    <string name="slider_pill_alpha">Transparency</string>
+    <string name="pref_idle_auto_dim">Auto-dim when idle</string>
+    <string name="pref_idle_auto_dim_desc">After 5 seconds without interaction it fades to 45% of the set opacity and brightens instantly on touch, notification or playback changes.</string>
+    <string name="pref_border_glow">Border glow highlight</string>
+    <string name="pref_border_glow_desc">Draws a soft glow around the pill and edge panel using the current profile\'s accent color (brand color, emerald, etc.).</string>
+    <string name="slot_label">My preset slots 1 · 2</string>
+    <string name="slot_hint">Save the current placement, width, length, gap, corners, transparency and thickness in a slot and switch back anytime.</string>
+    <string name="btn_slot_save">Save to slot %1$d</string>
+    <string name="btn_slot_load">Load slot %1$d</string>
+    <string name="toast_slot_saved">Saved current settings to slot %1$d</string>
+    <string name="toast_slot_loaded">Loaded slot %1$d settings</string>
+    <string name="toast_slot_empty">Slot %1$d has no saved settings yet</string>
+    <string name="btn_reset_defaults">Restore defaults</string>
+    <string name="toast_reset_done">Edge panel and shape settings are back to defaults</string>
+    <string name="battery_charging">Charging</string>
+    <string name="battery_discharging">On battery</string>
+    <string name="battery_full">Fully charged</string>
 </resources>

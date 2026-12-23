@@ -77,6 +77,11 @@ class IslandMorphLayout @JvmOverloads constructor(
     private val decorRect = RectF()
     private val ringRect = RectF()
     private val bubbleRect = RectF()
+    // v1.3.1: 외곽을 따라 도는 border progress 용 Path (세로/가로/정사각 모두 왜곡 없음)
+    private val ringPath = Path()
+    private val ringSegPath = Path()
+    private val ringMeasure = android.graphics.PathMeasure()
+    private val cornerRect = RectF()
 
     var pillW: Float = 0f
         private set
@@ -113,6 +118,9 @@ class IslandMorphLayout @JvmOverloads constructor(
     private var ringStrokePx: Float = context.dpF(3f)
     private var checkVisible: Boolean = false
     private var checkColor: Int = 0xFF30D158.toInt()
+    // v1.3.1: 사용자 테두리 글로우 강조 (기본 OFF)
+    private var borderGlow: Boolean = false
+    private var borderGlowColor: Int = 0xFF34C759.toInt()
 
     // ---- v1.3.0 분리 원형 보조 버블 ----
     private var bubbleShown: Boolean = false
@@ -185,7 +193,9 @@ class IslandMorphLayout @JvmOverloads constructor(
         ringColor: Int = Color.WHITE,
         ringStrokeDp: Float = 3f,
         checkVisible: Boolean = false,
-        checkColor: Int = 0xFF30D158.toInt()
+        checkColor: Int = 0xFF30D158.toInt(),
+        borderGlow: Boolean = false,
+        borderGlowColor: Int = 0xFF34C759.toInt()
     ) {
         val wasPulse = this.glowPulse && this.glowAlpha > 0f
         this.glowColor = glowColor
@@ -196,6 +206,8 @@ class IslandMorphLayout @JvmOverloads constructor(
         this.ringStrokePx = context.dpF(ringStrokeDp)
         this.checkVisible = checkVisible
         this.checkColor = checkColor
+        this.borderGlow = borderGlow
+        this.borderGlowColor = borderGlowColor
         val nowPulse = this.glowPulse && this.glowAlpha > 0f
         if (nowPulse && !wasPulse) startPulse() else if (!nowPulse && wasPulse) stopPulse()
         invalidate()
@@ -335,29 +347,67 @@ class IslandMorphLayout @JvmOverloads constructor(
             canvas.drawRoundRect(decorRect, innerR, innerR, glowPaint)
         }
 
-        // 4) (v1.3.0) 진행률 링/아크 (전송·타이머·배터리)
+        // 3-b) (v1.3.1) 사용자 테두리 글로우 강조 — 프로필 강조색으로 외곽을 은은하게
+        if (borderGlow && Color.alpha(borderGlowColor) != 0 && w > 4f && h > 4f) {
+            val minDim = min(w, h)
+            val outerW = (minDim * 0.10f).coerceIn(context.dpF(1.8f), context.dpF(4.5f))
+            val insetO = outerW / 2f + context.dpF(0.4f)
+            if (w > insetO * 2f + 1f && h > insetO * 2f + 1f) {
+                decorRect.set(left + insetO, top + insetO, left + w - insetO, top + h - insetO)
+                val rrO = (r - insetO).coerceAtLeast(0f)
+                glowPaint.strokeWidth = outerW
+                glowPaint.color = withAlpha(borderGlowColor, 0.30f * breath)
+                canvas.drawRoundRect(decorRect, rrO, rrO, glowPaint)
+
+                val innerW = context.dpF(1.4f)
+                val insetI = innerW / 2f + context.dpF(0.3f)
+                decorRect.set(left + insetI, top + insetI, left + w - insetI, top + h - insetI)
+                val rrI = (r - insetI).coerceAtLeast(0f)
+                glowPaint.strokeWidth = innerW
+                glowPaint.color = withAlpha(borderGlowColor, 0.85f)
+                canvas.drawRoundRect(decorRect, rrI, rrI, glowPaint)
+            }
+        }
+
+        // 4) (v1.3.1) 진행률 링/보더 — 왜곡 없는 두 가지 방식
+        //    · 세로로 긴 엣지 패널(h > w*1.25): min(w,h) 지름의 정사각형 정원 링을 중앙에 그림
+        //    · 그 외(가로 알약·정사각 스쿼클): 둥근 사각형 Path 를 PathMeasure.getSegment 로
+        //      progress 비율만큼 잘라 외곽을 따라 도는 border progress
+        //    (v1.3.0 처럼 비정사각형 RectF 에 drawRoundRect 스윅을 얹어 세로로 늘어나던 버그 수정)
         if (ringProgress >= 0f && w > 6f && h > 6f) {
             val minDim = min(w, h)
             val sw = ringStrokePx.coerceAtMost(minDim * 0.14f).coerceAtLeast(context.dpF(1.5f))
-            val inset = sw / 2f + context.dpF(2.2f)
-            if (w > inset * 2f + 2f && h > inset * 2f + 2f) {
-                ringRect.set(left + inset, top + inset, left + w - inset, top + h - inset)
-                val rr = (r - inset).coerceAtLeast(0f)
+            val pad = min(context.dpF(2.2f), minDim * 0.09f)
+            val inset = sw / 2f + pad
+            val progress = ringProgress.coerceIn(0f, 1f)
+            if (h > w * 1.25f) {
+                val d = (minDim - inset * 2f).coerceAtLeast(4f)
+                val ccx = left + w / 2f
+                val ccy = top + h / 2f
+                ringRect.set(ccx - d / 2f, ccy - d / 2f, ccx + d / 2f, ccy + d / 2f)
                 ringPaint.strokeWidth = sw
                 ringPaint.color = withAlpha(ringColor, 0.24f)
-                if (kotlin.math.abs(w - h) < minDim * 0.25f) {
-                    canvas.drawArc(ringRect, -90f, 360f, false, ringPaint)
-                } else {
-                    canvas.drawRoundRect(ringRect, rr, rr, ringPaint)
+                canvas.drawArc(ringRect, -90f, 360f, false, ringPaint)
+                if (progress > 0.001f) {
+                    ringPaint.color = ringColor
+                    canvas.drawArc(ringRect, -90f, 360f * progress, false, ringPaint)
                 }
-                ringPaint.color = ringColor
-                if (kotlin.math.abs(w - h) < minDim * 0.25f) {
-                    canvas.drawArc(ringRect, -90f, 360f * ringProgress.coerceIn(0f, 1f), false, ringPaint)
-                } else {
-                    // 가로로 긴 캡슐: 왼쪽→오른쪽 진행률 스윕을 둥근 사각형 위에 표시
-                    val sweepW = (ringRect.width() * ringProgress.coerceIn(0f, 1f)).coerceAtLeast(sw)
-                    decorRect.set(ringRect.left, ringRect.top, ringRect.left + sweepW, ringRect.bottom)
-                    canvas.drawRoundRect(decorRect, rr, rr, ringPaint)
+            } else if (w > inset * 2f + 2f && h > inset * 2f + 2f) {
+                ringRect.set(left + inset, top + inset, left + w - inset, top + h - inset)
+                val rr = (r - inset).coerceAtLeast(0f)
+                buildBorderPath(ringPath, ringRect, rr)
+                ringMeasure.setPath(ringPath, false)
+                val len = ringMeasure.length
+                if (len > 0.5f) {
+                    ringPaint.strokeWidth = sw
+                    ringPaint.color = withAlpha(ringColor, 0.24f)
+                    canvas.drawPath(ringPath, ringPaint)
+                    ringPaint.color = ringColor
+                    ringSegPath.reset()
+                    val stop = len * progress
+                    if (stop > 0.1f && ringMeasure.getSegment(0f, stop, ringSegPath, true)) {
+                        canvas.drawPath(ringSegPath, ringPaint)
+                    }
                 }
             }
         }
@@ -377,6 +427,35 @@ class IslandMorphLayout @JvmOverloads constructor(
     private fun withAlpha(color: Int, alpha: Float): Int {
         val a = (alpha.coerceIn(0f, 1f) * 255f).toInt()
         return (Color.red(color) shl 16) or (Color.green(color) shl 8) or Color.blue(color) or (a shl 24)
+    }
+
+    /**
+     * v1.3.1: 위쪽 중앙에서 시작해 시계 방향으로 도는 둥근 사각형 Path 를 만듭니다.
+     * border progress 가 어느 비율(w/h)에서도 정확히 외곽을 따라가게 합니다.
+     */
+    private fun buildBorderPath(path: Path, rect: RectF, radius: Float) {
+        val rw = rect.width()
+        val rh = rect.height()
+        val rad = radius.coerceIn(0f, min(rw, rh) / 2f)
+        path.reset()
+        if (rad <= 0.01f) {
+            path.addRect(rect, Path.Direction.CW)
+            return
+        }
+        val cx = rect.centerX()
+        val d = rad * 2f
+        path.moveTo(cx, rect.top)
+        path.lineTo(rect.right - rad, rect.top)
+        cornerRect.set(rect.right - d, rect.top, rect.right, rect.top + d)
+        path.arcTo(cornerRect, -90f, 90f, false)
+        cornerRect.set(rect.right - d, rect.bottom - d, rect.right, rect.bottom)
+        path.arcTo(cornerRect, 0f, 90f, false)
+        cornerRect.set(rect.left, rect.bottom - d, rect.left + d, rect.bottom)
+        path.arcTo(cornerRect, 90f, 90f, false)
+        cornerRect.set(rect.left, rect.top, rect.left + d, rect.top + d)
+        path.arcTo(cornerRect, 180f, 90f, false)
+        path.lineTo(cx, rect.top)
+        path.close()
     }
 
     companion object {

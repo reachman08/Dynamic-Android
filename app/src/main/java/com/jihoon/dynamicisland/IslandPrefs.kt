@@ -81,6 +81,105 @@ class IslandPrefs(context: Context) {
             else -> placement == PLACEMENT_EDGE_LEFT || placement == PLACEMENT_EDGE_RIGHT
         }
 
+    // ---------------------------------------------------------------- v1.3.1 엣지 패널 자유 조절
+
+    /** v1.3.1: 세로 엣지 패널 폭 dp (12~56, 기본 24). v1.3.0 의 고정 상수 24dp 해제. */
+    var edgeWidthDp: Int
+        get() = prefs.getInt(KEY_EDGE_WIDTH, DEFAULT_EDGE_WIDTH).coerceIn(MIN_EDGE_WIDTH, MAX_EDGE_WIDTH)
+        set(value) = prefs.edit().putInt(KEY_EDGE_WIDTH, value.coerceIn(MIN_EDGE_WIDTH, MAX_EDGE_WIDTH)).apply()
+
+    /** v1.3.1: 세로 엣지 패널 길이 dp (60~260, 기본 104). v1.3.0 의 고정 상수 104dp 해제. */
+    var edgeLengthDp: Int
+        get() = prefs.getInt(KEY_EDGE_LENGTH, DEFAULT_EDGE_LENGTH).coerceIn(MIN_EDGE_LENGTH, MAX_EDGE_LENGTH)
+        set(value) = prefs.edit().putInt(KEY_EDGE_LENGTH, value.coerceIn(MIN_EDGE_LENGTH, MAX_EDGE_LENGTH)).apply()
+
+    /** v1.3.1: 엣지 패널과 화면 가장자리 사이 여백 dp (0~24, 기본 0). */
+    var edgeMarginDp: Int
+        get() = prefs.getInt(KEY_EDGE_MARGIN, DEFAULT_EDGE_MARGIN).coerceIn(MIN_EDGE_MARGIN, MAX_EDGE_MARGIN)
+        set(value) = prefs.edit().putInt(KEY_EDGE_MARGIN, value.coerceIn(MIN_EDGE_MARGIN, MAX_EDGE_MARGIN)).apply()
+
+    /** v1.3.1: 모서리 둥글기 % (0~100, 기본 100 = 완전 알약 / 0 = 직각). */
+    var cornerRadiusPct: Int
+        get() = prefs.getInt(KEY_CORNER_PCT, DEFAULT_CORNER_PCT).coerceIn(MIN_CORNER_PCT, MAX_CORNER_PCT)
+        set(value) = prefs.edit().putInt(KEY_CORNER_PCT, value.coerceIn(MIN_CORNER_PCT, MAX_CORNER_PCT)).apply()
+
+    /** v1.3.1: 알약·엣지 패널 투명도 % (35~100, 기본 100). */
+    var pillAlphaPct: Int
+        get() = prefs.getInt(KEY_ALPHA_PCT, DEFAULT_ALPHA_PCT).coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT)
+        set(value) = prefs.edit().putInt(KEY_ALPHA_PCT, value.coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT)).apply()
+
+    /** v1.3.1: 유휴 자동 반투명 (기본 OFF). 5초 무조작 시 설정 투명도의 45%로 흐려짐. */
+    var idleAutoDim: Boolean
+        get() = prefs.getBoolean(KEY_IDLE_AUTO_DIM, false)
+        set(value) = prefs.edit().putBoolean(KEY_IDLE_AUTO_DIM, value).apply()
+
+    /** v1.3.1: 테두리 글로우 강조 (기본 OFF). 알약/엣지 외곽을 프로필 강조색으로 은은하게 빛냄. */
+    var borderGlow: Boolean
+        get() = prefs.getBoolean(KEY_BORDER_GLOW, false)
+        set(value) = prefs.edit().putBoolean(KEY_BORDER_GLOW, value).apply()
+
+    // ---------------------------------------------------------------- v1.3.1 내 프리셋 슬롯 1·2
+
+    private fun slotPrefix(slot: Int): String = "slot${slot.coerceIn(1, 2)}_"
+
+    fun hasSlot(slot: Int): Boolean = prefs.getBoolean(slotPrefix(slot) + "exists", false)
+
+    /** 현재 배치·모양 설정 전체를 슬롯(1·2)에 저장 */
+    fun saveSlot(slot: Int) {
+        val p = slotPrefix(slot)
+        prefs.edit()
+            .putBoolean(p + "exists", true)
+            .putInt(p + "placement", placement)
+            .putFloat(p + "pos_x", posXRatio)
+            .putFloat(p + "pos_y", posYRatio)
+            .putInt(p + "orientation", panelOrientation)
+            .putInt(p + "edge_width", edgeWidthDp)
+            .putInt(p + "edge_length", edgeLengthDp)
+            .putInt(p + "edge_margin", edgeMarginDp)
+            .putInt(p + "corner_pct", cornerRadiusPct)
+            .putInt(p + "alpha_pct", pillAlphaPct)
+            .putInt(p + "pill_height", pillHeightDp)
+            .putInt(p + "pill_scale", pillScalePct)
+            .putInt(p + "offset_x", offsetXDp)
+            .putInt(p + "offset_y", offsetYDp)
+            .apply()
+    }
+
+    /** 슬롯(1·2)에 저장한 설정을 한 번에 불러옴. 저장된 슬롯이 없으면 false. */
+    fun loadSlot(slot: Int): Boolean {
+        val p = slotPrefix(slot)
+        if (!prefs.getBoolean(p + "exists", false)) return false
+        prefs.edit()
+            .putInt(KEY_PLACEMENT, prefs.getInt(p + "placement", placement).coerceIn(PLACEMENT_CAMERA, PLACEMENT_EDGE_RIGHT))
+            .putFloat(KEY_POS_X, prefs.getFloat(p + "pos_x", posXRatio).coerceIn(0f, 1f))
+            .putFloat(KEY_POS_Y, prefs.getFloat(p + "pos_y", posYRatio).coerceIn(0f, 1f))
+            .putInt(KEY_PANEL_ORIENTATION, prefs.getInt(p + "orientation", panelOrientation).coerceIn(ORIENT_AUTO, ORIENT_VERTICAL))
+            .putInt(KEY_EDGE_WIDTH, prefs.getInt(p + "edge_width", edgeWidthDp).coerceIn(MIN_EDGE_WIDTH, MAX_EDGE_WIDTH))
+            .putInt(KEY_EDGE_LENGTH, prefs.getInt(p + "edge_length", edgeLengthDp).coerceIn(MIN_EDGE_LENGTH, MAX_EDGE_LENGTH))
+            .putInt(KEY_EDGE_MARGIN, prefs.getInt(p + "edge_margin", edgeMarginDp).coerceIn(MIN_EDGE_MARGIN, MAX_EDGE_MARGIN))
+            .putInt(KEY_CORNER_PCT, prefs.getInt(p + "corner_pct", cornerRadiusPct).coerceIn(MIN_CORNER_PCT, MAX_CORNER_PCT))
+            .putInt(KEY_ALPHA_PCT, prefs.getInt(p + "alpha_pct", pillAlphaPct).coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT))
+            .putInt(KEY_PILL_HEIGHT, prefs.getInt(p + "pill_height", pillHeightDp).coerceIn(MIN_PILL_HEIGHT, MAX_PILL_HEIGHT))
+            .putInt(KEY_PILL_SCALE, prefs.getInt(p + "pill_scale", pillScalePct).coerceIn(MIN_PILL_SCALE, MAX_PILL_SCALE))
+            .putInt(KEY_OFFSET_X, prefs.getInt(p + "offset_x", offsetXDp).coerceIn(MIN_OFFSET_X, MAX_OFFSET_X))
+            .putInt(KEY_OFFSET_Y, prefs.getInt(p + "offset_y", offsetYDp).coerceIn(MIN_OFFSET_Y, MAX_OFFSET_Y))
+            .apply()
+        return true
+    }
+
+    /** v1.3.1: 엣지 패널 자유 조절 값 + 유휴 반투명·테두리 글로우를 기본값으로 복원 */
+    fun resetAppearanceDefaults() {
+        prefs.edit()
+            .remove(KEY_EDGE_WIDTH)
+            .remove(KEY_EDGE_LENGTH)
+            .remove(KEY_EDGE_MARGIN)
+            .remove(KEY_CORNER_PCT)
+            .remove(KEY_ALPHA_PCT)
+            .putBoolean(KEY_IDLE_AUTO_DIM, false)
+            .putBoolean(KEY_BORDER_GLOW, false)
+            .apply()
+    }
+
     // ---------------------------------------------------------------- v1.3.0 영상 자동 숨김
 
     /** 영상 재생 중 자동 숨김 (기본 ON) */
@@ -164,6 +263,14 @@ class IslandPrefs(context: Context) {
         private const val KEY_AUTO_HIDE_LANDSCAPE = "auto_hide_in_landscape"
         private const val KEY_VIDEO_HIDE_NOTIFS = "video_hide_notifications"
         const val KEY_AUTO_HIDE_IN_VIDEO_NAME = "auto_hide_in_video"
+        // v1.3.1
+        private const val KEY_EDGE_WIDTH = "edge_width_dp"
+        private const val KEY_EDGE_LENGTH = "edge_height_dp"
+        private const val KEY_EDGE_MARGIN = "edge_margin_dp"
+        private const val KEY_CORNER_PCT = "corner_radius_pct"
+        private const val KEY_ALPHA_PCT = "pill_alpha_pct"
+        private const val KEY_IDLE_AUTO_DIM = "idle_auto_dim"
+        private const val KEY_BORDER_GLOW = "border_glow"
 
         const val PLACEMENT_CAMERA = 0
         const val PLACEMENT_FREE = 1
@@ -197,5 +304,22 @@ class IslandPrefs(context: Context) {
         const val MAX_PILL_SCALE = 150
         const val MIN_EFFECTIVE_PILL_WIDTH = 48
         const val MAX_EFFECTIVE_PILL_WIDTH = 330
+
+        // v1.3.1: 세로 엣지 패널 자유 조절 기본값·범위
+        const val DEFAULT_EDGE_WIDTH = 24
+        const val MIN_EDGE_WIDTH = 12
+        const val MAX_EDGE_WIDTH = 56
+        const val DEFAULT_EDGE_LENGTH = 104
+        const val MIN_EDGE_LENGTH = 60
+        const val MAX_EDGE_LENGTH = 260
+        const val DEFAULT_EDGE_MARGIN = 0
+        const val MIN_EDGE_MARGIN = 0
+        const val MAX_EDGE_MARGIN = 24
+        const val DEFAULT_CORNER_PCT = 100
+        const val MIN_CORNER_PCT = 0
+        const val MAX_CORNER_PCT = 100
+        const val DEFAULT_ALPHA_PCT = 100
+        const val MIN_ALPHA_PCT = 35
+        const val MAX_ALPHA_PCT = 100
     }
 }

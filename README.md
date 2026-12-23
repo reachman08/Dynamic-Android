@@ -2,11 +2,46 @@
 
 안드로이드 폰 화면에 **다이나믹 아일랜드 스타일 알약**을 띄워, 음악·알림·충전·통화·전송·타이머 같은 상태를 보여 주는 앱입니다.
 **카메라 펀치홀 고정을 탈피해 화면 어디든 자유롭게 배치**할 수 있고, **영상 시청 중에는 자동으로 숨겨** 시야를 가리지 않습니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.0** / versionCode 5)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.1** / versionCode 6)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
 - 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 모든 문자열 키 100% 동기화
+
+---
+
+## v1.3.1 주요 변경 — 세로 엣지 패널 완전 자유 조절 + 자율성
+
+### 1) 세로 엣지 패널 고정값 해제 (설정 ⑦ "엣지 패널 자유 조절" 카드)
+| 항목 | 이전 (v1.3.0 고정/제한) | v1.3.1 자유 조절 |
+|---|---|---|
+| 엣지 폭(두께) `edge_width_dp` | 상수 **24dp 고정** | **12~56dp** (기본 24dp) 슬라이더 |
+| 엣지 길이 `edge_height_dp` | 상수 **104dp** · `max(88dp, 104×scale)` | **60~260dp** (기본 104dp) 슬라이더, 화면 높이 안으로 clamp |
+| 가장자리 여백 `edge_margin_dp` | **0dp 고정** | **0~24dp** (기본 0dp) |
+| 모서리 둥글기 `corner_radius_pct` | 항상 완전 알약(폭/2) | **0~100%** (기본 100% 알약 ↔ 0% 직각) — 가로 알약·엣지·확장 카드 모두 적용 |
+| 투명도 `pill_alpha_pct` | **100% 고정** | **35~100%** (기본 100%) |
+- 모든 슬라이더는 바꾸는 즉시 오버레이에 실시간 반영(같은 카테고리면 `setMorph()`+`invalidate()`만). **기본값 복원** 버튼 포함.
+- 폭이 아주 얇아도 터치 영역은 화면 안쪽으로 최소 36dp 확보.
+- **반응형 내부 요소**: 폭 ≥30dp 전체 표시(`70%`) · 20~29dp `%` 생략·초소형 폰트(`70`) · <20dp 숫자·재생 버튼 숨김(점·축소 아트·축소 파형만).
+- **이벤트 모프 확장**: 세로 엣지 패널에서 배터리·전송·타이머·알림 같은 이벤트가 표시되면 폭이 +12dp(최소 36dp)로 **탄성 있게 살짝 두꺼워졌다가**(`IslandMorphLayout` 120Hz 모프, `requestLayout` 없음) 이벤트가 끝나면 원래 슬림 두께로 매끄럽게 수축합니다.
+
+### 2) 5칸 세로 배터리 게이지 + 배터리 상태 카드 (실제 휴대폰 배터리와 1:1)
+- **세로 엣지 패널 `BATTERY`**: 흰색 아웃라인 세로 배터리(상단 단자 캡) 안에 5개의 라운드 가로 칸이 아래→위로 채워지고, 바로 아래에 퍼센트 숫자(`73%`)가 표시됩니다. 잔량은 `BatteryManager`/`BatteryReceiver`의 실제 휴대폰 배터리 퍼센트와 항상 같습니다. 21% 이상 초록 `#22C55E`, 20% 이하 빨강 `#EF4444`. 충전 중에는 칸이 물결 펄스로 차오릅니다.
+- **배터리 상태 알약을 터치하면 확장**: 큰 배터리 카드(`BatteryCardView`)에 가로형 흰색 아웃라인 배터리(오른쪽 단자 캡) + 왼쪽→오른쪽으로 채워지는 세로 칸 10개(실제 잔량에 1:1 비례, 부분 칸 포함) + 큰 퍼센트 + 충전 상태(충전 중/사용 중/완충)가 표시됩니다. 저전력은 빨간 칸, 충전 중에는 다음 칸이 부드럽게 점멸합니다.
+- 모프 프로필 미리보기의 배터리 단계도 더미 값 대신 **실제 현재 배터리 퍼센트**를 사용합니다.
+
+### 3) 진행률 링/보더 버그 수정
+- v1.3.0에서 세로 엣지 패널(`w ≠ h`)에도 `drawRoundRect` 진행 스윕을 그려 **세로로 늘어난 긴 타원/가운데 가로지름 선**이 보이던 버그를 수정했습니다.
+  - 세로로 긴 엣지 패널(`h > w×1.25`): `min(w,h)` 지름의 **정사각형 정원 링**(`drawArc`)을 중앙에 그림 → `TIMER`·`TRANSFER`의 원형 링이 왜곡 없이 유지됩니다.
+  - 가로 알약·정사각 스쿼클: 둥근 사각형 `Path`를 `PathMeasure.getSegment`로 progress 비율만큼 잘라 **외곽을 따라 도는 border progress**로 표시합니다.
+  - 배터리는 5칸 게이지가 진행률을 담당하므로 외곽 링을 끕니다.
+- 배터리 % 텍스트가 패널 폭 밖으로 잘리던 문제도 고정 폭 + 폭 구간별 `%` 생략/폰트 축소로 해결했습니다.
+
+### 4) 추가 자율성 (3자 의논 채택 3종)
+- **유휴 자동 반투명 `idle_auto_dim`** (기본 OFF): 5초 무조작 시 설정 투명도의 45%로 흐려지고, 터치·알림·재생 변화 시 즉시 복귀.
+- **나만의 프리셋 슬롯 1·2**: 현재 배치·폭·길이·여백·모서리·투명도·두께·스케일·방향을 슬롯에 저장/불러오기.
+- **테두리 글로우 강조 `border_glow`** (기본 OFF): 알약·엣지 외곽을 프로필 강조색으로 은은하게 발광.
+- (3자 의논에서 엣지 스와이프는 롱프레스 드래그와의 터치 충돌 위험으로 v1.3.1 보류)
 
 ---
 
@@ -87,7 +122,7 @@ android-dynamic-island/
 ├─ .github/workflows/build-apk.yml     # GitHub Actions: Java 17 + Gradle 8.10.2 → assembleDebug → APK 업로드
 ├─ build.gradle.kts / settings.gradle.kts / gradle.properties
 └─ app/
-   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.3.0 (versionCode 5)
+   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.3.1 (versionCode 6)
    └─ src/main/
       ├─ AndroidManifest.xml
       ├─ java/com/jihoon/dynamicisland/
@@ -99,6 +134,8 @@ android-dynamic-island/
       │  ├─ BatteryReceiver.kt          # 충전·배터리 브로드캐스트
       │  ├─ MainActivity.kt             # 권한·프리셋·슬라이더·스위치·테스트 버튼
       │  ├─ WaveformView.kt             # 가로/세로 애니메이션 파형
+      │  ├─ BatteryGaugeView.kt         # v1.3.1: 세로 엣지 패널 5칸 배터리 게이지
+      │  ├─ BatteryCardView.kt          # v1.3.1: 배터리 터치 확장 카드 (가로 10칸 + % + 상태)
       │  ├─ IslandModels.kt             # MediaInfo, NotifInfo, IslandColors, NotifBrand
       │  └─ Utils.kt                    # dp 변환, Drawable→Bitmap
       └─ res/
