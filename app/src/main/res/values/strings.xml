@@ -163,6 +163,31 @@
     <string name="video_usage_status_granted">Allowed — foreground video players are hidden reliably</string>
     <string name="video_usage_status_needed">Tap to allow \'Usage access\' in system settings</string>
     <string name="video_usage_status_off">Off — using media session and notification detection</string>
+    <!-- v1.3.6: settings card 6 one-line diagnostics -->
+    <string name="video_diag_status">Detected: %1$s · Type: %2$s · Hidden: %3$s · Permission: %4$s</string>
+    <string name="video_diag_none">none</string>
+    <string name="video_diag_service_off">Detected: service is off</string>
+    <string name="video_diag_placeholder">Detected: —</string>
+    <!-- v1.3.6: shape, border width, expand animation -->
+    <string name="style_group_label">Notification shape · Expand animation</string>
+    <string name="style_group_hint">Pill thickness (height) uses the Pill thickness slider above; vertical edge width is adjusted in card 7. Corner roundness applies to the horizontal pill, expanded cards and the vertical edge.</string>
+    <string name="shape_label">Shape preset</string>
+    <string name="shape_pill">Capsule</string>
+    <string name="shape_squircle">Rounded rect</string>
+    <string name="shape_rect">Rectangle</string>
+    <string name="shape_soft_card">Soft card</string>
+    <string name="shape_bubble">Bubble</string>
+    <string name="shape_custom">Custom</string>
+    <string name="pill_corner_label">Corner roundness</string>
+    <string name="pill_border_label">Border width</string>
+    <string name="value_dp_decimal">%1$.1f dp</string>
+    <string name="expand_anim_label">Notification expand animation</string>
+    <string name="expand_anim_spring">Spring</string>
+    <string name="expand_anim_glide">Glide</string>
+    <string name="expand_anim_bounce">Bounce</string>
+    <string name="expand_anim_unfold">Accordion</string>
+    <string name="expand_anim_glow_zoom">Glow zoom</string>
+    <string name="btn_expand_anim_preview">Preview — expand a notification with this style</string>
     <string name="toast_usage_access_needed">Please allow Usage access in the list that opens.</string>
     <string name="pref_video_manage_apps">Manage hidden apps</string>
     <string name="video_apps_manage_status">Always hide %1$d · Always show %2$d</string>

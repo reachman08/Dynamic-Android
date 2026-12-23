@@ -163,6 +163,31 @@
     <string name="video_usage_status_granted">許可済み — 前面の動画プレイヤーまで確実に隠します</string>
     <string name="video_usage_status_needed">タップしてシステム設定で「使用状況へのアクセス」を許可してください</string>
     <string name="video_usage_status_off">オフ — メディアセッション・通知検出で動作します</string>
+    <!-- v1.3.6: 設定⑥カードの診断1行 -->
+    <string name="video_diag_status">検出: %1$s · 分類: %2$s · 非表示: %3$s · 権限: %4$s</string>
+    <string name="video_diag_none">なし</string>
+    <string name="video_diag_service_off">検出: サービスがオフです</string>
+    <string name="video_diag_placeholder">検出: —</string>
+    <!-- v1.3.6: 形・枠線の太さ・展開アニメーション -->
+    <string name="style_group_label">通知の形・展開アニメーション</string>
+    <string name="style_group_hint">カプセルの厚み（高さ）は上の「カプセルの太さ」スライダー、縦エッジの幅は⑦カードで調整できます。角の丸みは横カプセル・展開カード・縦エッジのすべてに反映されます。</string>
+    <string name="shape_label">形プリセット</string>
+    <string name="shape_pill">楕円カプセル</string>
+    <string name="shape_squircle">角丸四角</string>
+    <string name="shape_rect">長方形</string>
+    <string name="shape_soft_card">ソフトカード</string>
+    <string name="shape_bubble">吹き出し</string>
+    <string name="shape_custom">カスタム</string>
+    <string name="pill_corner_label">角の丸み</string>
+    <string name="pill_border_label">枠線の太さ</string>
+    <string name="value_dp_decimal">%1$.1f dp</string>
+    <string name="expand_anim_label">通知の展開アニメーション</string>
+    <string name="expand_anim_spring">スプリング</string>
+    <string name="expand_anim_glide">スライド</string>
+    <string name="expand_anim_bounce">バウンス</string>
+    <string name="expand_anim_unfold">アコーディオン</string>
+    <string name="expand_anim_glow_zoom">グローズーム</string>
+    <string name="btn_expand_anim_preview">プレビュー — 選んだスタイルで通知を展開</string>
     <string name="toast_usage_access_needed">開いたリストで「使用状況へのアクセス」を許可してください。</string>
     <string name="pref_video_manage_apps">非表示アプリの直接管理</string>
     <string name="video_apps_manage_status">常に非表示 %1$d件 · 常に表示 %2$d件</string>

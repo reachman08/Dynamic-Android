@@ -125,6 +125,12 @@ class IslandMorphLayout @JvmOverloads constructor(
     // v1.3.1: 사용자 테두리 글로우 강조 (기본 OFF)
     private var borderGlow: Boolean = false
     private var borderGlowColor: Int = 0xFF34C759.toInt()
+    // v1.3.6: GLOW_ZOOM 확장 애니메이션 중 테두리 빛 번짐 강도 (0~1)
+    private var expandGlow: Float = 0f
+    // v1.3.6: 말풍선 모양 프리셋(BUBBLE) — 알약/카드 아래에 삼각 꼬리를 붙임
+    private var speechTail: Boolean = false
+    private val speechPath = Path()
+    private val speechCornerRect = RectF()
 
     // ---- v1.3.0 분리 원형 보조 버블 ----
     private var bubbleShown: Boolean = false
@@ -294,9 +300,22 @@ class IslandMorphLayout @JvmOverloads constructor(
         invalidate()
     }
 
-    /**
-     * v1.3.0 프로필 장식(글로우/진행률 링/체크마크)을 갱신합니다. invalidate() 만 호출합니다.
-     */
+    /** v1.3.6: GLOW_ZOOM 확장 중 테두리 빛 번짐 강도(0~1). requestLayout 없이 invalidate 만 호출. */
+    fun setExpandGlow(strength: Float) {
+        val s = strength.coerceIn(0f, 1f)
+        if (s == expandGlow) return
+        expandGlow = s
+        invalidate()
+    }
+
+    /** v1.3.6: 말풍선 꼬리 표시 여부 (BUBBLE 모양 프리셋). requestLayout 없이 invalidate 만 호출. */
+    fun setSpeechTail(enabled: Boolean) {
+        if (speechTail == enabled) return
+        speechTail = enabled
+        invalidate()
+    }
+
+    /** v1.3.0 프로필 장식(글로우/진행률 링/체크마크)을 갱신합니다. invalidate() 만 호출합니다. */
     @Suppress("LongParameterList")
     fun setDecor(
         glowColor: Int,
@@ -385,6 +404,24 @@ class IslandMorphLayout @JvmOverloads constructor(
             return
         }
 
+        // v1.3.6: 말풍선 모양 프리셋(BUBBLE) — 알약/카드 아래 창 여백에 삼각 꼬리를 붙인 하나의 닫힌 Path
+        val availBelow = (height - (top + h) - context.dpF(1f)).coerceAtLeast(0f)
+        val tailH = if (speechTail && !charFrameless) {
+            SpeechBubbleGeometry.tailHeight(availBelow, h, context.dpF(SpeechBubbleGeometry.TAIL_HEIGHT_DP))
+        } else 0f
+        val tailHalf = if (speechTail && !charFrameless) {
+            SpeechBubbleGeometry.tailHalfWidth(
+                w, r,
+                context.dpF(SpeechBubbleGeometry.TAIL_HALF_WIDTH_DP),
+                context.dpF(4f)
+            )
+        } else 0f
+        val bubble = tailH >= context.dpF(2f) && tailHalf >= context.dpF(3f)
+        if (bubble) {
+            val tailCx = cx.coerceIn(left + r + tailHalf, left + w - r - tailHalf)
+            buildSpeechPath(speechPath, pillRect, r, tailCx, tailHalf, tailH)
+        }
+
         val time = SystemClock.uptimeMillis()
         val breath: Float = if (glowPulse) {
             0.55f + 0.45f * (0.5f + 0.5f * sin(time / 1500f * TWO_PI)).toFloat()
@@ -418,14 +455,22 @@ class IslandMorphLayout @JvmOverloads constructor(
             canvas.drawCircle(bubbleCx, bubbleCy, br * 0.24f, bubbleFill)
         }
 
-        // 1) 알약/카드 채우기 (안티앨리어싱)
+        // 1) 알약/카드 채우기 (안티앨리어싱) — 말풍선이면 꼬리 포함 같은 Path 로 채움
         fillPaint.color = scaleAlpha(fillColor, frameA)
-        canvas.drawRoundRect(pillRect, r, r, fillPaint)
+        if (bubble) {
+            canvas.drawPath(speechPath, fillPaint)
+        } else {
+            canvas.drawRoundRect(pillRect, r, r, fillPaint)
+        }
 
-        // 2) 둥근 사각형으로 클리핑하고 자식 내용을 한 번에 그림.
+        // 2) 둥근 사각형/말풍선으로 클리핑하고 자식 내용을 한 번에 그림.
         val saved = canvas.save()
         clipPath.reset()
-        clipPath.addRoundRect(pillRect, r, r, Path.Direction.CW)
+        if (bubble) {
+            clipPath.set(speechPath)
+        } else {
+            clipPath.addRoundRect(pillRect, r, r, Path.Direction.CW)
+        }
         canvas.clipPath(clipPath)
         if (topOffset != 0f) canvas.translate(0f, topOffset)
         super.dispatchDraw(canvas)
@@ -523,6 +568,28 @@ class IslandMorphLayout @JvmOverloads constructor(
             }
         }
 
+        // 3-c) (v1.3.6) GLOW_ZOOM 확장 중 빛 번짐 — 테두리 안쪽 흰 테두리 강조
+        if (expandGlow > 0.004f && w > 4f && h > 4f) {
+            val minDim = min(w, h)
+            val glowW = (minDim * 0.11f).coerceIn(context.dpF(2f), context.dpF(6f))
+            val insetG = glowW / 2f + context.dpF(0.5f)
+            if (w > insetG * 2f + 1f && h > insetG * 2f + 1f) {
+                decorRect.set(left + insetG, top + insetG, left + w - insetG, top + h - insetG)
+                val rg = (r - insetG).coerceAtLeast(0f)
+                glowPaint.strokeWidth = glowW
+                glowPaint.color = withAlpha(Color.WHITE, 0.55f * expandGlow)
+                canvas.drawRoundRect(decorRect, rg, rg, glowPaint)
+
+                val innerWg = context.dpF(1.4f)
+                val insetIg = innerWg / 2f + context.dpF(0.3f)
+                decorRect.set(left + insetIg, top + insetIg, left + w - insetIg, top + h - insetIg)
+                val rg2 = (r - insetIg).coerceAtLeast(0f)
+                glowPaint.strokeWidth = innerWg
+                glowPaint.color = withAlpha(Color.WHITE, 0.9f * expandGlow)
+                canvas.drawRoundRect(decorRect, rg2, rg2, glowPaint)
+            }
+        }
+
         // 4) (v1.3.1) 진행률 링/보더 — 왜곡 없는 두 가지 방식
         //    · 세로로 긴 엣지 패널(h > w*1.25): min(w,h) 지름의 정사각형 정원 링을 중앙에 그림
         //    · 그 외(가로 알약·정사각 스쿼클): 둥근 사각형 Path 를 PathMeasure.getSegment 로
@@ -566,16 +633,69 @@ class IslandMorphLayout @JvmOverloads constructor(
             }
         }
 
-        // 5) 얇은 테두리 (알림이면 앱 강조색 2dp, 평소에는 1dp 반투명 흰색)
+        // 5) 얇은 테두리 (알림이면 앱 강조색 1.8배, 평소에는 사용자 지정 두께)
         val sw = strokeWidthPx
         if (sw > 0f && Color.alpha(strokeColor) != 0 && w > sw && h > sw) {
-            val inset = sw / 2f
-            strokeRect.set(left + inset, top + inset, left + w - inset, top + h - inset)
-            val sr = (r - inset).coerceAtLeast(0f)
             strokePaint.color = scaleAlpha(strokeColor, frameA)
             strokePaint.strokeWidth = sw
-            canvas.drawRoundRect(strokeRect, sr, sr, strokePaint)
+            if (bubble) {
+                // 말풍선: 배경과 같은 닫힌 Path 로 테두리도 그려 꼬리까지 이음새 없이 이어짐
+                canvas.drawPath(speechPath, strokePaint)
+            } else {
+                val inset = sw / 2f
+                strokeRect.set(left + inset, top + inset, left + w - inset, top + h - inset)
+                val sr = (r - inset).coerceAtLeast(0f)
+                canvas.drawRoundRect(strokeRect, sr, sr, strokePaint)
+            }
         }
+    }
+
+    /**
+     * v1.3.6: 말풍선 모양의 닫힌 Path — 둥근 사각형 본문 아랫변 가운데에 삼각 꼬리를 자연스럽게 이어 붙입니다.
+     * 배경 채움과 테두리 stroke 가 같은 Path 를 사용합니다.
+     */
+    private fun buildSpeechPath(
+        path: Path,
+        rect: RectF,
+        radius: Float,
+        tailCx: Float,
+        tailHalf: Float,
+        tailH: Float
+    ) {
+        val l = rect.left
+        val t = rect.top
+        val rr = rect.right
+        val b = rect.bottom
+        val rad = radius.coerceIn(0f, min(rect.width(), rect.height()) / 2f)
+        path.reset()
+        if (rad <= 0.01f) {
+            path.moveTo(l, t)
+            path.lineTo(rr, t)
+            path.lineTo(rr, b)
+            path.lineTo(tailCx + tailHalf, b)
+            path.lineTo(tailCx, b + tailH)
+            path.lineTo(tailCx - tailHalf, b)
+            path.lineTo(l, b)
+            path.close()
+            return
+        }
+        path.moveTo(l + rad, t)
+        path.lineTo(rr - rad, t)
+        speechCornerRect.set(rr - 2f * rad, t, rr, t + 2f * rad)
+        path.arcTo(speechCornerRect, -90f, 90f, false)
+        path.lineTo(rr, b - rad)
+        speechCornerRect.set(rr - 2f * rad, b - 2f * rad, rr, b)
+        path.arcTo(speechCornerRect, 0f, 90f, false)
+        path.lineTo(tailCx + tailHalf, b)
+        path.lineTo(tailCx, b + tailH)
+        path.lineTo(tailCx - tailHalf, b)
+        path.lineTo(l + rad, b)
+        speechCornerRect.set(l, b - 2f * rad, l + 2f * rad, b)
+        path.arcTo(speechCornerRect, 90f, 90f, false)
+        path.lineTo(l, t + rad)
+        speechCornerRect.set(l, t, l + 2f * rad, t + 2f * rad)
+        path.arcTo(speechCornerRect, 180f, 90f, false)
+        path.close()
     }
 
     /**

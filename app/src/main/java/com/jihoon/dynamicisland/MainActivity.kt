@@ -3,7 +3,6 @@ package com.jihoon.dynamicisland
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
@@ -16,7 +15,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -91,6 +89,7 @@ class MainActivity : Activity() {
     // v1.3.5: 영상 숨김 정밀 감지 + 숨김 앱 직접 관리
     private lateinit var switchVideoUsageDetect: Switch
     private lateinit var txtVideoUsageStatus: TextView
+    private lateinit var txtVideoDiag: TextView
     private lateinit var rowManageVideoApps: View
     private lateinit var txtManageVideoAppsStatus: TextView
     private lateinit var btnTestNotification: TextView
@@ -120,6 +119,21 @@ class MainActivity : Activity() {
     private lateinit var btnUpdateInstall: TextView
     private val presetChips = ArrayList<TextView>()
     private val orientationChips = ArrayList<TextView>()
+    // v1.3.6: 모양 프리셋 · 확장 애니메이션
+    private lateinit var pillShapeRow: LinearLayout
+    private lateinit var expandAnimRow: LinearLayout
+    private lateinit var seekPillCorner: SeekBar
+    private lateinit var txtValuePillCorner: TextView
+    private lateinit var seekBorderWidth: SeekBar
+    private lateinit var txtValueBorderWidth: TextView
+    private lateinit var btnExpandAnimPreview: TextView
+    private val shapeChips = ArrayList<TextView>()
+    private val expandAnimChips = ArrayList<TextView>()
+    private val shapeStyles = listOf(
+        PillShapeStyle.PILL, PillShapeStyle.SQUIRCLE, PillShapeStyle.RECT,
+        PillShapeStyle.SOFT_CARD, PillShapeStyle.BUBBLE
+    )
+    private val expandStyles = ExpandAnimStyle.entries.toList()
 
     // v1.3.2: 원격 캐릭터 팩 · 인앱 업데이트 상태
     private var remotePack: RemoteCharacterManager.RemotePack? = null
@@ -175,8 +189,17 @@ class MainActivity : Activity() {
         switchVideoHideNotifications = findViewById(R.id.switchVideoHideNotifications)
         switchVideoUsageDetect = findViewById(R.id.switchVideoUsageDetect)
         txtVideoUsageStatus = findViewById(R.id.txtVideoUsageStatus)
+        txtVideoDiag = findViewById(R.id.txtVideoDiag)
         rowManageVideoApps = findViewById(R.id.rowManageVideoApps)
         txtManageVideoAppsStatus = findViewById(R.id.txtManageVideoAppsStatus)
+        // v1.3.6: 모양 · 테두리 · 확장 애니메이션
+        pillShapeRow = findViewById(R.id.pillShapeRow)
+        expandAnimRow = findViewById(R.id.expandAnimRow)
+        seekPillCorner = findViewById(R.id.seekPillCorner)
+        txtValuePillCorner = findViewById(R.id.txtValuePillCorner)
+        seekBorderWidth = findViewById(R.id.seekBorderWidth)
+        txtValueBorderWidth = findViewById(R.id.txtValueBorderWidth)
+        btnExpandAnimPreview = findViewById(R.id.btnExpandAnimPreview)
         btnTestNotification = findViewById(R.id.btnTestNotification)
         btnTestCharging = findViewById(R.id.btnTestCharging)
         btnTestExpand = findViewById(R.id.btnTestExpand)
@@ -220,6 +243,12 @@ class MainActivity : Activity() {
         setupSliders()
         buildPresetChips()
         buildOrientationChips()
+        // v1.3.6: 모양 프리셋 · 확장 애니메이션 칩 + 미리보기 버튼
+        refreshPillShapeChips()
+        refreshExpandAnimChips()
+        btnExpandAnimPreview.setOnClickListener {
+            sendTest(DynamicIslandService.ACTION_TEST_EXPAND_ANIM)
+        }
 
         switchHideWhenIdle.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingUi) prefs.hideWhenIdle = isChecked
@@ -328,15 +357,42 @@ class MainActivity : Activity() {
             DynamicIslandService.instance?.refreshForegroundDetection()
         } catch (_: Exception) {
         }
+        // v1.3.6: 설정 ⑥ 카드 진단 1줄을 포그라운드 동안 1초마다 갱신
+        handler.removeCallbacks(diagTick)
+        handler.post(diagTick)
         if (!updateSilentChecked) {
             updateSilentChecked = true
             checkForUpdate(silent = true)
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        handler.removeCallbacks(diagTick)
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacks(diagTick)
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
+    }
+
+    /** v1.3.6: 설정 ⑥ 카드 진단 1줄 주기 갱신 (1초) */
+    private val diagTick = object : Runnable {
+        override fun run() {
+            updateVideoDiagUi()
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun updateVideoDiagUi() {
+        if (!::txtVideoDiag.isInitialized) return
+        val svc = DynamicIslandService.instance
+        txtVideoDiag.text = if (svc != null) {
+            svc.detectionStatusText()
+        } else {
+            getString(R.string.video_diag_service_off)
+        }
     }
 
     // ------------------------------------------------------------- sliders
@@ -401,7 +457,11 @@ class MainActivity : Activity() {
             seekCorner, txtValueCorner,
             IslandPrefs.MIN_CORNER_PCT, IslandPrefs.MAX_CORNER_PCT,
             getter = { prefs.cornerRadiusPct },
-            setter = { prefs.cornerRadiusPct = it },
+            setter = {
+                prefs.cornerRadiusPct = it
+                // v1.3.6: 카드 ⑧ 모서리 슬라이더·모양 프리셋 칩과 공통 연동
+                syncCornerUi(it)
+            },
             format = { getString(R.string.value_percent, it) }
         )
         bindSlider(
@@ -419,6 +479,37 @@ class MainActivity : Activity() {
             setter = { prefs.idleIconSizeDp = it },
             format = { getString(R.string.value_dp, it) }
         )
+        // v1.3.6: 카드 ⑧ 모서리 둥글기(%) — 가로 알약·확장 알림창·세로 엣지 공통
+        bindSlider(
+            seekPillCorner, txtValuePillCorner,
+            IslandPrefs.MIN_CORNER_PCT, IslandPrefs.MAX_CORNER_PCT,
+            getter = { prefs.cornerRadiusPct },
+            setter = {
+                prefs.cornerRadiusPct = it
+                txtValueCorner.text = getString(R.string.value_percent, it)
+                seekCorner.progress = (it - IslandPrefs.MIN_CORNER_PCT)
+                    .coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
+                refreshPillShapeChips()
+            },
+            format = { getString(R.string.value_percent, it) }
+        )
+        // v1.3.6: 테두리 두께 (0.0~6.0dp, 0.1dp 단위)
+        bindSlider(
+            seekBorderWidth, txtValueBorderWidth,
+            0, 60,
+            getter = { (prefs.pillBorderWidthDp * 10f + 0.5f).toInt() },
+            setter = { prefs.pillBorderWidthDp = it / 10f },
+            format = { getString(R.string.value_dp_decimal, it / 10f) }
+        )
+    }
+
+    /** v1.3.6: 모서리 값 변경 시 카드 ⑦·⑧ 슬라이더와 모양 칩을 함께 동기화 */
+    private fun syncCornerUi(pct: Int) {
+        val v = pct.coerceIn(IslandPrefs.MIN_CORNER_PCT, IslandPrefs.MAX_CORNER_PCT)
+        txtValuePillCorner.text = getString(R.string.value_percent, v)
+        val prog = (v - IslandPrefs.MIN_CORNER_PCT).coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
+        if (seekPillCorner.progress != prog) seekPillCorner.progress = prog
+        refreshPillShapeChips()
     }
 
     private fun loadSlotWithToast(slot: Int) {
@@ -487,6 +578,68 @@ class MainActivity : Activity() {
         txtValueIdleIconSize.text = getString(R.string.value_dp, prefs.idleIconSizeDp)
         seekIdleIconSize.progress = (prefs.idleIconSizeDp - IslandPrefs.MIN_IDLE_ICON_SIZE)
             .coerceIn(0, IslandPrefs.MAX_IDLE_ICON_SIZE - IslandPrefs.MIN_IDLE_ICON_SIZE)
+        // v1.3.6: 카드 ⑧ 모서리·테두리 두께
+        txtValuePillCorner.text = getString(R.string.value_percent, prefs.cornerRadiusPct)
+        seekPillCorner.progress = (prefs.cornerRadiusPct - IslandPrefs.MIN_CORNER_PCT)
+            .coerceIn(0, IslandPrefs.MAX_CORNER_PCT - IslandPrefs.MIN_CORNER_PCT)
+        val borderTenths = (prefs.pillBorderWidthDp * 10f + 0.5f).toInt().coerceIn(0, 60)
+        txtValueBorderWidth.text = getString(R.string.value_dp_decimal, borderTenths / 10f)
+        seekBorderWidth.progress = borderTenths
+    }
+
+    // ------------------------------------------------- v1.3.6 모양 프리셋 · 확장 애니메이션
+
+    private fun shapeLabelRes(s: PillShapeStyle): Int = when (s) {
+        PillShapeStyle.PILL -> R.string.shape_pill
+        PillShapeStyle.SQUIRCLE -> R.string.shape_squircle
+        PillShapeStyle.RECT -> R.string.shape_rect
+        PillShapeStyle.SOFT_CARD -> R.string.shape_soft_card
+        PillShapeStyle.BUBBLE -> R.string.shape_bubble
+        PillShapeStyle.CUSTOM -> R.string.shape_custom
+    }
+
+    private fun expandLabelRes(s: ExpandAnimStyle): Int = when (s) {
+        ExpandAnimStyle.SPRING -> R.string.expand_anim_spring
+        ExpandAnimStyle.GLIDE -> R.string.expand_anim_glide
+        ExpandAnimStyle.BOUNCE -> R.string.expand_anim_bounce
+        ExpandAnimStyle.UNFOLD -> R.string.expand_anim_unfold
+        ExpandAnimStyle.GLOW_ZOOM -> R.string.expand_anim_glow_zoom
+    }
+
+    private fun refreshPillShapeChips() {
+        val active = prefs.pillShapeStyle
+        pillShapeRow.removeAllViews()
+        shapeChips.clear()
+        shapeStyles.forEach { style ->
+            val chip = makeChip(getString(shapeLabelRes(style)), style == active)
+            chip.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            chip.setOnClickListener {
+                prefs.pillShapeStyle = style
+                refreshUi()
+            }
+            pillShapeRow.addView(chip)
+            shapeChips.add(chip)
+        }
+    }
+
+    private fun refreshExpandAnimChips() {
+        val active = prefs.expandAnimStyle
+        expandAnimRow.removeAllViews()
+        expandAnimChips.clear()
+        expandStyles.forEach { style ->
+            val chip = makeChip(getString(expandLabelRes(style)), style == active)
+            chip.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            chip.setOnClickListener {
+                prefs.expandAnimStyle = style
+                refreshExpandAnimChips()
+            }
+            expandAnimRow.addView(chip)
+            expandAnimChips.add(chip)
+        }
     }
 
     // ------------------------------------------------------- v1.3.0 placement chips
@@ -702,6 +855,8 @@ class MainActivity : Activity() {
         updateManageNotifAppsStatus()
         updateVideoUsageUi()
         updateManageVideoAppsStatus()
+        refreshPillShapeChips()
+        refreshExpandAnimChips()
     }
 
     // ------------------------------------------------- v1.3.2 캐릭터 · 원격 팩 · 앱 업데이트
@@ -1071,20 +1226,8 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------- v1.3.5 영상 숨김 정밀 감지 · 숨김 앱 직접 관리
 
-    /** '사용 정보 접근'(PACKAGE_USAGE_STATS) 특수 권한이 허용되어 있는지 */
-    private fun hasUsageAccess(): Boolean {
-        return try {
-            val appOps = getSystemService(AppOpsManager::class.java)
-            val mode = appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                packageName
-            )
-            mode == AppOpsManager.MODE_ALLOWED
-        } catch (_: Exception) {
-            false
-        }
-    }
+    /** '사용 정보 접근'(PACKAGE_USAGE_STATS) 특수 권한이 허용되어 있는지 (서비스·모니터와 같은 판정 공유) */
+    private fun hasUsageAccess(): Boolean = ForegroundAppMonitor.hasUsageAccess(this)
 
     private fun openUsageAccessSettings() {
         try {
@@ -1120,6 +1263,7 @@ class MainActivity : Activity() {
         txtVideoUsageStatus.setTextColor(
             if (prefs.videoUsageDetect && granted) getColor(R.color.accent) else getColor(R.color.text_secondary)
         )
+        updateVideoDiagUi()
     }
 
     private fun updateManageVideoAppsStatus() {

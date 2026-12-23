@@ -2,11 +2,27 @@
 
 안드로이드 폰 화면에 **다이나믹 아일랜드 스타일 알약**을 띄워, 음악·알림·충전·통화·전송·타이머 같은 상태를 보여 주는 앱입니다.
 **카메라 펀치홀 고정을 탈피해 화면 어디든 자유롭게 배치**할 수 있고, **영상 시청 중에는 자동으로 숨겨** 시야를 가리지 않습니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.5** / versionCode 10)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.6** / versionCode 11)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
 - 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 모든 문자열 키 100% 동기화
+
+---
+
+## v1.3.6 주요 변경 — XPlayer '정밀 감지(사용 정보 접근)' 허용 후에도 아이콘이 남던 버그 수정
+
+사용자 보고: "사라지지 않았다 Xplayer-Video player HD앱에서는" (`v1.3.5` + 정밀 감지 스위치 ON + 시스템 '사용 정보 접근' 허용 후에도 프레임리스 리모컨 아이콘이 XPlayer 세로·음소거 화면에 그대로 남음)
+
+- **원인 1 — 권한 판정**: `hasUsageAccess()`가 `AppOpsManager.unsafeCheckOpNoThrow == MODE_ALLOWED`만 허용으로 봐서, 일부 OEM은 권한을 켜도 `MODE_DEFAULT`를 돌려줘 포그라운드 감지가 한 번도 켜지지 않았습니다. 이제 `MODE_ALLOWED`가 아니어도 `queryUsageStats`가 실제로 비어 있지 않으면 허용으로 인정합니다(5초 캐시, 설정 카드 상태 표시도 같은 판정 공유).
+- **원인 2 — 30초 lookback + 시스템 패키지 덮어쓰기 + 폴백 부재**: 조회 창을 **5분**으로 넓히고, 스크린샷(`com.samsung.android.app.smartcapture`)·`com.android.systemui`·키보드·권한 컨트롤러·`android` 등 일시 시스템 오버레이 패키지는 건너뛰어 이전 영상 앱을 덮어쓰지 않습니다. 이벤트가 없으면 `queryUsageStats(INTERVAL_DAILY, 최근 1시간)`의 `lastTimeUsed` 최대(무시 목록·자기 앱 제외)로 폴백합니다. 홈 런처·설정·전화·카메라·GMS는 무시하지 않아 홈/다른 앱으로 가면 바로 풀립니다.
+- **원인 3 — 프레임리스 → HIDDEN 전환 방어**: 프레임리스 아이콘을 숨길 때 애니메이터가 취소돼도 `visible == false`면 반드시 `setCharacter(false)` + `View.INVISIBLE` + 창 1×1 축소를 수행하도록 보강(정책은 `IslandVisibilityPolicy`로 분리). 이미 숨김 상태로 다시 들어올 때도 캐릭터를 반드시 제거합니다.
+- **분류기 보강**: XPlayer - Video Player HD 변형 패키지(`video.player.hd`, `com.inshot.xplayer`, `hd.video.player`, `com.xplayer.hd` 등)와 키워드 `xplayer`·`hdvideo`·`hdplayer` 추가(음악 화이트리스트 최우선 유지).
+- **설정 ⑥ 카드 진단 1줄**: `감지 상태: <앱 이름 (패키지)> · 분류: <VIDEO_ONLY/OTHER/…> · 숨김: <ON/OFF> · 권한: <OK/OFF>` — 앱을 열었다 돌아오면 마지막에 감지된 앱·분류·숨김 여부·권한을 1초마다 바로 확인할 수 있습니다(en/ko/ja).
+- **알림 확장 애니메이션 5종 선택**(설정 ⑧ 카드): `스프링`(기본, 기존 탄성) · `슬라이드`(오버슈트 없는 매끈한 감속) · `바운스`(강한 오버슈트) · `아코디언`(높이 먼저 → 가로가 좌우로 펼쳐짐) · `글로우 줌`(0.90→1.0 스케일 + 테두리 빛 번짐). 120Hz `IslandMorphLayout` 모프 위에서 보간·스케일·글로우 커브만 달리하며 `requestLayout` 0회, `expand_anim_style` 로 저장(프리셋 슬롯 포함). **미리보기** 버튼을 누르면 선택한 스타일로 샘플 알림 카드가 바로 펼쳐집니다.
+- **모양 프리셋 + 모서리 둥글기 + 테두리 두께**(설정 ⑧ 카드): `타원형 알약`(100%) · `둥근 사각형`(55%) · `직사각형`(0%) · `소프트 카드`(35%) · `말풍선`(45%, 알약/카드 아래 여백에 삼각 꼬리를 배경·테두리와 같은 닫힌 `Path`로 그림). 슬라이더로 모서리 둥글기(%)를 직접 바꾸면 자동으로 `CUSTOM` 전환되며 가로 알약·확장 알림창·세로 엣지에 공통 적용됩니다. 테두리 두께는 `0.0~6.0dp`(기본 1.1dp, `pill_border_width_dp`, 강조 테두리는 1.8배) 실시간 조절.
+- **JVM 단위 테스트 50개**(기존 22 + 신규 17 `ForegroundDetectionTest` + 신규 11 `IslandStyleOptionsTest`): 무시 패키지, 5분 이벤트 해석, `queryUsageStats` 폴백, XPlayer 변형 분류, 음악 화이트리스트, 프레임리스→HIDDEN 전환 계획·취소 정리 조건, 모양 프리셋·말풍선 꼬리 기하·테두리 두께·확장 애니메이션 5종 커브.
+- 기존 기능(프레임리스 단일 아이콘, 캐릭터팩 v3, 충전 알약 정중앙, 자유 배치, 엣지 슬라이더, 13종 모프, AI 알림 관리, 캡처 차단, 인앱 업데이트)은 그대로입니다. `releases/characters.json` v3 무변경.
 
 ---
 

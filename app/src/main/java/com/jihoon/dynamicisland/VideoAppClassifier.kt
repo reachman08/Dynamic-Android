@@ -77,6 +77,26 @@ object VideoAppClassifier {
         "jp.co.unext.unext",
         // 로컬·파일 플레이어 (v1.3.5 추가: XPlayer video.player.videoplayer)
         "video.player.videoplayer",
+        // v1.3.6: XPlayer - Video Player HD(InShot) 변형 패키지들
+        "video.player.videoplayer.hd",
+        "video.player.hd",
+        "video.player",
+        "video.player.videoplayer.pro",
+        "com.inshot.xplayer",
+        "com.inshot.video.player",
+        "com.inshot.videoplayer",
+        "com.xplayer",
+        "com.xplayer.hd",
+        "com.xplayer.pro",
+        "com.xplayer.player",
+        "com.xplayer.video",
+        "com.xplayer.videoplayer",
+        "com.xplayer.video.player",
+        "hd.video.player",
+        "com.video.player",
+        "com.video.player.mediaplayer",
+        "com.hdplayer.video",
+        "com.hd.videoplayer",
         "org.videolan.vlc",
         "com.mxtech.videoplayer.ad",
         "com.mxtech.videoplayer.pro",
@@ -165,8 +185,35 @@ object VideoAppClassifier {
     /** 패키지명·앱 라벨에 있으면 영상 앱으로 보는 조각 (정규화 후 부분 일치) */
     private val VIDEO_KEYWORDS = listOf(
         "videoplayer", "video", "player", "movie", "cinema", "film", "vod", "tube",
+        "xplayer", "hdvideo", "hdplayer",
         "동영상", "비디오", "영상", "動画", "映画", "ビデオ", "视频", "播放"
     )
+
+    /**
+     * v1.3.6: 화면 위에 잠깐 떴다 사라지는 시스템 오버레이·입력기·스크린샷·권한 컨트롤러 패키지.
+     * 이런 패키지가 ACTIVITY_RESUMED 로 올라와도 "지금 보고 있는 앱"을 덮어쓰지 않습니다.
+     * ※ 홈 런처·설정·전화·카메라·GMS·Dynamic Android 자신은 여기 넣지 않습니다
+     *   (홈/다른 앱으로 이동하면 영상 숨김이 풀려야 하기 때문).
+     */
+    val TRANSIENT_SYSTEM_PACKAGES: Set<String> = setOf(
+        "com.android.systemui",
+        "com.samsung.android.honeyboard",
+        "com.sec.android.inputmethod",
+        "com.google.android.inputmethod.latin",
+        "com.samsung.android.app.smartcapture",
+        "com.samsung.android.app.telephonyui",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "android",
+        "com.samsung.android.app.cocktailbarservice",
+        "com.samsung.android.service.peoplestripe"
+    )
+
+    /** v1.3.6: 일시적인 시스템 오버레이/입력기 패키지인지 (포그라운드 앱 판정에서 건너뜀) */
+    fun isTransientSystemPackage(pkg: String?): Boolean {
+        if (pkg.isNullOrBlank()) return false
+        return pkg.trim().lowercase() in TRANSIENT_SYSTEM_PACKAGES
+    }
 
     /** 갤러리·사진 조각 (재생 신호가 있을 때만 숨김) */
     private val GALLERY_KEYWORDS = listOf("gallery", "갤러리", "ギャラリー", "photos", "相册")
@@ -231,6 +278,94 @@ object VideoAppClassifier {
 
     /** 포그라운드라는 이유만으로 숨겨도 되는 "영상 전용" 앱인지 */
     fun isForegroundHideKind(kind: VideoAppKind): Boolean = kind == VideoAppKind.VIDEO_ONLY
+}
+
+/**
+ * v1.3.6: 포그라운드 앱 판정 순수 로직 (JVM 단위 테스트 대상).
+ * Android API 없이 이벤트 목록·사용 통계 목록만으로 "지금 보고 있는 앱"을 고릅니다.
+ */
+object ForegroundPackageResolver {
+
+    /** UsageEvents.Event.ACTIVITY_RESUMED == MOVE_TO_FOREGROUND == 1 (Android 소스 값) */
+    const val EVENT_ACTIVITY_RESUMED: Int = 1
+    /** UsageEvents.Event.ACTIVITY_PAUSED == MOVE_TO_BACKGROUND == 2 (참고용, 판정에서는 무시) */
+    const val EVENT_ACTIVITY_PAUSED: Int = 2
+
+    /**
+     * 시간 오름차순 이벤트 목록에서 마지막으로 유효한 RESUMED 패키지를 고릅니다.
+     * - ACTIVITY_RESUMED(1)만 반영. ACTIVITY_PAUSED(2) 등은 무시(이전 값 유지).
+     * - 무시(일시 오버레이) 패키지·빈 패키지는 건너뛰어 이전 앱을 덮어쓰지 않음.
+     * - 유효한 이벤트가 하나도 없으면 previous 를 그대로 반환.
+     */
+    fun resolveLastResumed(
+        events: List<Pair<Int, String?>>,
+        previous: String?,
+        ignored: (String) -> Boolean = { VideoAppClassifier.isTransientSystemPackage(it) }
+    ): String? {
+        var pkg = previous
+        for ((type, name) in events) {
+            if (type != EVENT_ACTIVITY_RESUMED) continue
+            if (name.isNullOrBlank()) continue
+            if (ignored(name)) continue
+            pkg = name
+        }
+        return pkg
+    }
+
+    /**
+     * queryUsageStats 폴백: (lastTimeUsed, packageName) 목록에서
+     * lastTimeUsed > 0, 자기 앱 아님, 무시 패키지 아님 중 가장 최근 사용 패키지를 고릅니다.
+     */
+    fun pickFromUsageStats(
+        stats: List<Pair<Long, String>>,
+        selfPackage: String?,
+        ignored: (String) -> Boolean = { VideoAppClassifier.isTransientSystemPackage(it) }
+    ): String? {
+        var best: Pair<Long, String>? = null
+        for (row in stats) {
+            val used = row.first
+            val pkg = row.second
+            if (used <= 0L || pkg.isBlank()) continue
+            if (pkg == selfPackage) continue
+            if (ignored(pkg)) continue
+            if (best == null || used > best.first) best = row
+        }
+        return best?.second
+    }
+}
+
+/** v1.3.6: Mode.HIDDEN 전환 시 실제 뷰 정리 계획 (프레임리스 아이콘까지 반드시 감춤) */
+data class HiddenTransitionPlan(
+    /** 캐릭터를 반드시 꺼야 함 (setCharacter(false)) */
+    val clearCharacter: Boolean,
+    /** 프레임리스 아이콘은 페이드 아웃 애니메이션 후 정리 */
+    val framelessFade: Boolean,
+    /** 루트 뷰를 INVISIBLE + alpha 0 으로 */
+    val hideRootView: Boolean,
+    /** 창을 1x1 픽셀로 축소 */
+    val shrinkWindow: Boolean
+)
+
+object IslandVisibilityPolicy {
+
+    /**
+     * v1.3.6: Mode.HIDDEN 전환 계획.
+     * - framelessIdle 이든 아니든 clearCharacter/hideRootView/shrinkWindow 는 항상 보장합니다.
+     * - framelessIdle 이면 아이콘이 제자리에서 작아지며 사라지는 페이드 아웃을 사용합니다.
+     */
+    fun planHidden(framelessIdle: Boolean): HiddenTransitionPlan = HiddenTransitionPlan(
+        clearCharacter = true,
+        framelessFade = framelessIdle,
+        hideRootView = true,
+        shrinkWindow = true
+    )
+
+    /**
+     * 숨김 애니메이터가 끝났을 때(취소 포함) 최종 정리를 실행해야 하는지.
+     * - 취소는 보통 새 상태 등장(visible=true)이므로 그때는 정리하지 않음.
+     * - 취소됐어도 아직 보이지 않는 상태(!visible)면 반드시 캐릭터 제거·INVISIBLE·창 축소를 수행.
+     */
+    fun shouldFinalizeHiddenAfterAnimationEnd(visible: Boolean, cancelled: Boolean): Boolean = !visible
 }
 
 object VideoPlaybackPolicy {

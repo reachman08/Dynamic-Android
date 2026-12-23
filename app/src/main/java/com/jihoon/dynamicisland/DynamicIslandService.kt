@@ -73,6 +73,9 @@ class DynamicIslandService : Service() {
         const val ACTION_TEST_CHARGING = "com.jihoon.dynamicisland.action.TEST_CHARGING"
         const val ACTION_TEST_EXPAND = "com.jihoon.dynamicisland.action.TEST_EXPAND"
         const val ACTION_TEST_PROFILE = "com.jihoon.dynamicisland.action.TEST_PROFILE"
+        // v1.3.6: 선택한 알림 확장 애니메이션 스타일 미리보기
+        const val ACTION_TEST_EXPAND_ANIM = "com.jihoon.dynamicisland.action.TEST_EXPAND_ANIM"
+        const val ACTION_PREVIEW_EXPAND_ANIM = ACTION_TEST_EXPAND_ANIM
         const val EXTRA_TEST_TYPE = "test_type"
         const val TEST_TYPE_KAKAO = 0
         const val TEST_TYPE_LINE = 1
@@ -465,6 +468,9 @@ class DynamicIslandService : Service() {
             ACTION_TEST_PROFILE -> {
                 onTestProfile()
             }
+            ACTION_TEST_EXPAND_ANIM -> {
+                previewExpandAnimation()
+            }
             else -> {
                 IslandNotificationListener.instance?.refreshNow()
                 applyMode()
@@ -721,10 +727,28 @@ class DynamicIslandService : Service() {
     }
 
     private fun onForegroundPackageChanged(pkg: String?) {
-        val before = videoHideActive()
+        // v1.3.6: 패키지가 바뀌면 항상 applyMode — before==after 로 상태 변화를 놓치지 않음
         foregroundPackage = pkg
-        val after = videoHideActive()
-        if (before != after && rootView != null) applyMode()
+        if (rootView != null) applyMode()
+    }
+
+    /** v1.3.6: 설정 ⑥ 카드 진단 1줄용 상태 텍스트 (실기기에서 마지막 감지 앱·분류·숨김·권한을 눈으로 확인) */
+    fun detectionStatusText(): String {
+        val granted = ForegroundAppMonitor.hasUsageAccess(this)
+        val pkg = foregroundPackage
+        val kind: String
+        val appText: String
+        if (pkg.isNullOrEmpty()) {
+            kind = "-"
+            appText = getString(R.string.video_diag_none)
+        } else {
+            val label = appLabelCached(pkg)
+            appText = if (label.isNotEmpty() && label != pkg) "$label ($pkg)" else pkg
+            kind = VideoAppClassifier.classify(pkg, label, videoOverrides()).name
+        }
+        val hideText = if (videoHideActive()) "ON" else "OFF"
+        val permText = if (granted) "OK" else "OFF"
+        return getString(R.string.video_diag_status, appText, kind, hideText, permText)
     }
 
     private fun videoOverrides(): VideoAppOverrides = VideoAppOverrides(
@@ -939,6 +963,8 @@ class DynamicIslandService : Service() {
     private fun applyMode(resetIdle: Boolean = true) {
         val root = rootView ?: return
         applyCapturePolicy()
+        // v1.3.6: 말풍선 모양 프리셋이면 알약/카드 아래 여백에 삼각 꼬리를 그림
+        morphView?.setSpeechTail(prefs.pillShapeStyle == PillShapeStyle.BUBBLE)
         val mode = computeMode()
         displayMode = mode
 
@@ -956,8 +982,11 @@ class DynamicIslandService : Service() {
             chargingPercentAnimator?.cancel()
             compactWave?.setPlaying(false)
             vWave?.setPlaying(false)
-            if (!framelessIdle) morphView?.setCharacter(false)
-            hideOverlay(immediate = screenRecordingActive)
+            // v1.3.6: 프레임리스 아이콘 → Mode.HIDDEN 전환도 반드시 감춘다.
+            // planHidden(): clearCharacter·hideRootView·shrinkWindow 는 항상 true, framelessIdle 이면 페이드 아웃.
+            val plan = IslandVisibilityPolicy.planHidden(framelessIdle)
+            if (!plan.framelessFade) morphView?.setCharacter(false)
+            hideOverlay(immediate = screenRecordingActive, plan = plan)
             framelessIdle = false
             return
         }
@@ -1559,7 +1588,8 @@ class DynamicIslandService : Service() {
         val mv = morphView ?: return
         currentStroke = stroke
         val strokeColor = stroke ?: IslandMorphLayout.DEFAULT_STROKE_COLOR
-        val strokePx = if (stroke != null) dpF(2f) else dpF(1f)
+        // v1.3.6: 사용자 테두리 두께(pill_border_width_dp, 0~6dp) 반영 — 강조 테두리는 1.8배
+        val strokePx = dpF(PillBorderBook.strokeDp(prefs.pillBorderWidthDp, stroke != null))
         mv.setMorph(
             w = w,
             h = h,
@@ -1833,8 +1863,9 @@ class DynamicIslandService : Service() {
         }
         toView?.let {
             it.alpha = 0f
-            it.scaleX = 0.94f
-            it.scaleY = 0.94f
+            val s0 = if (toExpanded && !fromExpanded) ExpandAnimStyleBook.spec(prefs.expandAnimStyle).toScaleFrom else 0.94f
+            it.scaleX = s0
+            it.scaleY = s0
         }
 
         if (framelessMove) {
@@ -1848,22 +1879,38 @@ class DynamicIslandService : Service() {
         }
 
         val expanding = toExpanded && !fromExpanded
+        // v1.3.6: 알림/카드가 옆으로 펼쳐질 때 사용자가 고른 확장 애니메이션 스타일 5종 적용
+        val animStyle = if (expanding) prefs.expandAnimStyle else ExpandAnimStyle.SPRING
+        val animSpec = ExpandAnimStyleBook.spec(animStyle)
         val anim = ValueAnimator.ofFloat(0f, 1f)
         anim.duration = if (expanding) {
-            spec.expandDurationMs
+            (spec.expandDurationMs * animSpec.durationScale).toLong().coerceAtLeast(140L)
         } else {
             if (toExpanded) spec.expandDurationMs else spec.collapseDurationMs
         }
         anim.interpolator = if (expanding) {
-            OvershootInterpolator(spec.overshoot)
+            when {
+                animStyle == ExpandAnimStyle.SPRING -> OvershootInterpolator(spec.overshoot)
+                animSpec.tension > 0f -> OvershootInterpolator(animSpec.tension)
+                animSpec.curve.size >= 4 ->
+                    PathInterpolator(animSpec.curve[0], animSpec.curve[1], animSpec.curve[2], animSpec.curve[3])
+                else -> PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
+            }
         } else {
             PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
         }
         anim.addUpdateListener { va ->
             val t = va.animatedValue as Float
             val f = va.animatedFraction
-            val w = lerpF(fromW, toW, t)
-            val h = lerpF(fromH, toH, t)
+            val wT = if (expanding) ExpandAnimStyleBook.widthProgress(animStyle, t) else t
+            val hT = if (expanding) ExpandAnimStyleBook.heightProgress(animStyle, t) else t
+            val zoom = if (expanding) ExpandAnimStyleBook.zoomFactor(animStyle, t) else 1f
+            var w = lerpF(fromW, toW, wT)
+            var h = lerpF(fromH, toH, hT)
+            if (zoom != 1f) {
+                w *= zoom
+                h *= zoom
+            }
             val r = lerpF(fromRadius, toRadius, t.coerceIn(0f, 1f))
             if (framelessMove) {
                 val top = if (centeredBox) (windowHeight() - h) / 2f else 0f
@@ -1876,15 +1923,20 @@ class DynamicIslandService : Service() {
                 updateMorph(w, h, r, 0f, frameCx(w, reserve), stroke, alpha = 1f)
             }
 
-            val fromA = (1f - f / 0.35f).coerceIn(0f, 1f)
+            // v1.3.6: GLOW_ZOOM — 확장 중에만 테두리 빛 번짐 강조 (끝나면 0)
+            if (expanding && animSpec.glowBoost) {
+                morphView?.setExpandGlow(ExpandAnimStyleBook.glowStrength(animStyle, f))
+            }
+
+            val fromA = (1f - f / animSpec.fromFadeEnd.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
             fromView?.alpha = fromA
             val fromScale = lerpF(0.94f, 1f, fromA)
             fromView?.scaleX = fromScale
             fromView?.scaleY = fromScale
 
-            val toA = ((f - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val toA = ((f - animSpec.toFadeStart) / animSpec.toFadeSpan.coerceAtLeast(0.05f)).coerceIn(0f, 1f)
             toView?.alpha = toA
-            val toScale = lerpF(0.94f, 1f, toA)
+            val toScale = lerpF(animSpec.toScaleFrom, 1f, toA)
             toView?.scaleX = toScale
             toView?.scaleY = toScale
         }
@@ -1892,9 +1944,11 @@ class DynamicIslandService : Service() {
         anim.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationCancel(animation: Animator) {
                 cancelled = true
+                morphView?.setExpandGlow(0f)
             }
 
             override fun onAnimationEnd(animation: Animator) {
+                morphView?.setExpandGlow(0f)
                 if (sizeAnimator === animation) sizeAnimator = null
                 if (cancelled) return
                 resetContentTransforms()
@@ -1918,7 +1972,10 @@ class DynamicIslandService : Service() {
     /**
      * v1.3.0: 현재 앵커(카메라 렌즈 / 자유 배치 위치 / 엣지)의 작은 원으로 빨려 들어가는 숨김.
      */
-    private fun hideOverlay(immediate: Boolean = false) {
+    private fun hideOverlay(
+        immediate: Boolean = false,
+        plan: HiddenTransitionPlan = IslandVisibilityPolicy.planHidden(framelessIdle)
+    ) {
         val v = rootView ?: return
         val mv = morphView ?: return
         if (!visible) {
@@ -1926,6 +1983,8 @@ class DynamicIslandService : Service() {
             v.alpha = 0f
             currentCat = Cat.NONE
             currentExpanded = false
+            // v1.3.6: 이미 숨김 상태로 들어올 때도 캐릭터를 반드시 제거 (애니메이션 취소 잔상 방지)
+            if (plan.clearCharacter) mv.setCharacter(false)
             if (immediate) shrinkWindowToPoint(v)
             return
         }
@@ -1936,7 +1995,7 @@ class DynamicIslandService : Service() {
         edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
         v.animate().cancel()
         mv.setBubble(false, 0f, 0f, 0f, 0, -1f)
-        val hideFromFrameless = framelessIdle
+        val hideFromFrameless = framelessIdle && plan.framelessFade
         if (!hideFromFrameless) mv.setCharacter(false)
 
         if (immediate) {
@@ -1981,18 +2040,17 @@ class DynamicIslandService : Service() {
 
                 override fun onAnimationEnd(animation: Animator) {
                     if (hideAnimator === animation) hideAnimator = null
-                    if (cancelled) return
-                    if (!visible) {
-                        mv.alpha = 1f
-                        mv.setCharacter(false)
-                        resetContentTransforms()
-                        mv.setDecor(0, 0f, false, -1f, Color.WHITE, 3f, false, 0xFF30D158.toInt())
-                        v.visibility = View.INVISIBLE
-                        v.alpha = 0f
-                        currentCat = Cat.NONE
-                        currentExpanded = false
-                        shrinkWindowToPoint(v)
-                    }
+                    // v1.3.6: 취소됐어도 아직 보이지 않는 상태(!visible)면 반드시 캐릭터 제거·INVISIBLE·창 축소
+                    if (!IslandVisibilityPolicy.shouldFinalizeHiddenAfterAnimationEnd(visible, cancelled)) return
+                    mv.alpha = 1f
+                    mv.setCharacter(false)
+                    resetContentTransforms()
+                    mv.setDecor(0, 0f, false, -1f, Color.WHITE, 3f, false, 0xFF30D158.toInt())
+                    v.visibility = View.INVISIBLE
+                    v.alpha = 0f
+                    currentCat = Cat.NONE
+                    currentExpanded = false
+                    shrinkWindowToPoint(v)
                 }
             })
             hideAnimator = anim
@@ -2041,17 +2099,17 @@ class DynamicIslandService : Service() {
 
             override fun onAnimationEnd(animation: Animator) {
                 if (hideAnimator === animation) hideAnimator = null
-                if (cancelled) return
-                if (!visible) {
-                    mv.alpha = 1f
-                    resetContentTransforms()
-                    mv.setDecor(0, 0f, false, -1f, Color.WHITE, 3f, false, 0xFF30D158.toInt())
-                    v.visibility = View.INVISIBLE
-                    v.alpha = 0f
-                    currentCat = Cat.NONE
-                    currentExpanded = false
-                    shrinkWindowToPoint(v)
-                }
+                // v1.3.6: 취소됐어도 아직 보이지 않는 상태(!visible)면 반드시 정리
+                if (!IslandVisibilityPolicy.shouldFinalizeHiddenAfterAnimationEnd(visible, cancelled)) return
+                mv.alpha = 1f
+                mv.setCharacter(false)
+                resetContentTransforms()
+                mv.setDecor(0, 0f, false, -1f, Color.WHITE, 3f, false, 0xFF30D158.toInt())
+                v.visibility = View.INVISIBLE
+                v.alpha = 0f
+                currentCat = Cat.NONE
+                currentExpanded = false
+                shrinkWindowToPoint(v)
             }
         })
         hideAnimator = anim
@@ -3165,6 +3223,26 @@ class DynamicIslandService : Service() {
         demoActive = true
         userExpanded = false
         applyMode()
+    }
+
+    /**
+     * v1.3.6: 설정의 '알림 확장 애니메이션 · 미리보기' 버튼 —
+     * 선택한 스타일(prefs.expandAnimStyle)로 샘플 알림 카드가 알약에서 옆으로 펼쳐지는 모습을 즉시 시연합니다.
+     */
+    private fun previewExpandAnimation() {
+        clearDemoOverlays()
+        handler.postDelayed({
+            if (rootView == null) return@postDelayed
+            onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.MESSAGING,
+                    getString(R.string.app_name_kakao),
+                    getString(R.string.test_kakao_sender),
+                    getString(R.string.test_kakao_body),
+                    accent = IslandColors.KAKAO
+                )
+            )
+        }, 300L)
     }
 
     private fun clearDemoOverlays() {

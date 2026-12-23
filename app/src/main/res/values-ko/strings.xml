@@ -163,6 +163,31 @@
     <string name="video_usage_status_granted">허용됨 — 포그라운드 영상 플레이어까지 확실히 숨겨요</string>
     <string name="video_usage_status_needed">눌러서 시스템 설정에서 \'사용 정보 접근\'을 허용해 주세요</string>
     <string name="video_usage_status_off">꺼짐 — 미디어 세션·알림 감지로 동작해요</string>
+    <!-- v1.3.6: 설정 ⑥ 카드 진단 1줄 -->
+    <string name="video_diag_status">감지 상태: %1$s · 분류: %2$s · 숨김: %3$s · 권한: %4$s</string>
+    <string name="video_diag_none">없음</string>
+    <string name="video_diag_service_off">감지 상태: 서비스가 꺼져 있어요</string>
+    <string name="video_diag_placeholder">감지 상태: —</string>
+    <!-- v1.3.6: 모양 · 테두리 · 확장 애니메이션 -->
+    <string name="style_group_label">알림 모양 · 확장 애니메이션</string>
+    <string name="style_group_hint">알약 두께(높이)는 위 ‘알약 두께’ 슬라이더, 세로 엣지 폭은 ⑦ 카드에서 조절해요. 모서리 둥글기는 가로 알약·확장 알림창·세로 엣지에 모두 적용돼요.</string>
+    <string name="shape_label">모양 프리셋</string>
+    <string name="shape_pill">타원형 알약</string>
+    <string name="shape_squircle">둥근 사각형</string>
+    <string name="shape_rect">직사각형</string>
+    <string name="shape_soft_card">소프트 카드</string>
+    <string name="shape_bubble">말풍선</string>
+    <string name="shape_custom">직접 조절</string>
+    <string name="pill_corner_label">모서리 둥글기</string>
+    <string name="pill_border_label">테두리 두께</string>
+    <string name="value_dp_decimal">%1$.1f dp</string>
+    <string name="expand_anim_label">알림 확장 애니메이션</string>
+    <string name="expand_anim_spring">스프링</string>
+    <string name="expand_anim_glide">슬라이드</string>
+    <string name="expand_anim_bounce">바운스</string>
+    <string name="expand_anim_unfold">아코디언</string>
+    <string name="expand_anim_glow_zoom">글로우 줌</string>
+    <string name="btn_expand_anim_preview">미리보기 — 선택한 스타일로 알림창 펼쳐 보기</string>
     <string name="toast_usage_access_needed">열리는 목록에서 \'사용 정보 접근\'을 허용해 주세요.</string>
     <string name="pref_video_manage_apps">숨김 앱 직접 관리</string>
     <string name="video_apps_manage_status">항상 숨김 %1$d개 · 항상 표시 %2$d개</string>

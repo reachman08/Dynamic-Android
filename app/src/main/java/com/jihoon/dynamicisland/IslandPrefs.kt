@@ -98,10 +98,42 @@ class IslandPrefs(context: Context) {
         get() = prefs.getInt(KEY_EDGE_MARGIN, DEFAULT_EDGE_MARGIN).coerceIn(MIN_EDGE_MARGIN, MAX_EDGE_MARGIN)
         set(value) = prefs.edit().putInt(KEY_EDGE_MARGIN, value.coerceIn(MIN_EDGE_MARGIN, MAX_EDGE_MARGIN)).apply()
 
-    /** v1.3.1: 모서리 둥글기 % (0~100, 기본 100 = 완전 알약 / 0 = 직각). */
+    /** v1.3.1: 모서리 둥글기 % (0~100, 기본 100 = 완전 알약 / 0 = 직각). 가로 알약·확장 알림창·세로 엣지 공통. */
     var cornerRadiusPct: Int
         get() = prefs.getInt(KEY_CORNER_PCT, DEFAULT_CORNER_PCT).coerceIn(MIN_CORNER_PCT, MAX_CORNER_PCT)
-        set(value) = prefs.edit().putInt(KEY_CORNER_PCT, value.coerceIn(MIN_CORNER_PCT, MAX_CORNER_PCT)).apply()
+        set(value) {
+            val v = value.coerceIn(MIN_CORNER_PCT, MAX_CORNER_PCT)
+            // v1.3.6: 슬라이더로 직접 바꾸면 모양 프리셋을 자동으로 CUSTOM 전환 (프리셋 값과 정확히 같으면 해당 프리셋)
+            prefs.edit()
+                .putInt(KEY_CORNER_PCT, v)
+                .putString(KEY_PILL_SHAPE, PillShapeStyle.fromCornerPct(v).key)
+                .apply()
+        }
+
+    // ---------------------------------------------------------------- v1.3.6 모양 · 테두리 · 확장 애니메이션
+
+    /** v1.3.6: 알약 모양 프리셋 (PILL/SQUIRCLE/RECT/SOFT_CARD/CUSTOM). 프리셋을 고르면 corner_radius_pct 도 함께 매핑됩니다. */
+    var pillShapeStyle: PillShapeStyle
+        get() = PillShapeStyle.fromKey(prefs.getString(KEY_PILL_SHAPE, null)).let { s ->
+            if (s == PillShapeStyle.CUSTOM) PillShapeStyle.fromCornerPct(cornerRadiusPct) else s
+        }
+        set(value) {
+            val edit = prefs.edit().putString(KEY_PILL_SHAPE, value.key)
+            val pct = value.cornerPct
+            if (pct != null) edit.putInt(KEY_CORNER_PCT, pct.coerceIn(MIN_CORNER_PCT, MAX_CORNER_PCT))
+            edit.apply()
+        }
+
+    /** v1.3.6: 알약·확장 창 테두리 두께 dp (0~6, 기본 1.1dp). 0이면 테두리를 그리지 않음. */
+    var pillBorderWidthDp: Float
+        get() = prefs.getFloat(KEY_PILL_BORDER, PillBorderBook.DEFAULT_DP)
+            .coerceIn(PillBorderBook.MIN_DP, PillBorderBook.MAX_DP)
+        set(value) = prefs.edit().putFloat(KEY_PILL_BORDER, PillBorderBook.clamp(value)).apply()
+
+    /** v1.3.6: 알림/카드 확장 애니메이션 스타일 (기본 SPRING = 기존 탄성 확장) */
+    var expandAnimStyle: ExpandAnimStyle
+        get() = ExpandAnimStyle.fromKey(prefs.getString(KEY_EXPAND_ANIM, ExpandAnimStyle.SPRING.key))
+        set(value) = prefs.edit().putString(KEY_EXPAND_ANIM, value.key).apply()
 
     /** v1.3.1: 알약·엣지 패널 투명도 % (35~100, 기본 100). */
     var pillAlphaPct: Int
@@ -196,6 +228,10 @@ class IslandPrefs(context: Context) {
             .putBoolean(p + "frameless", idleFramelessIcon)
             .putInt(p + "icon_size", idleIconSizeDp)
             .putBoolean(p + "icon_shadow", idleIconShadow)
+            // v1.3.6: 모양·테두리·확장 애니메이션
+            .putString(p + "pill_shape", pillShapeStyle.key)
+            .putFloat(p + "pill_border", pillBorderWidthDp)
+            .putString(p + "expand_anim", expandAnimStyle.key)
             .apply()
     }
 
@@ -222,6 +258,9 @@ class IslandPrefs(context: Context) {
             .putBoolean(KEY_IDLE_FRAMELESS, prefs.getBoolean(p + "frameless", idleFramelessIcon))
             .putInt(KEY_IDLE_ICON_SIZE, prefs.getInt(p + "icon_size", idleIconSizeDp).coerceIn(MIN_IDLE_ICON_SIZE, MAX_IDLE_ICON_SIZE))
             .putBoolean(KEY_IDLE_ICON_SHADOW, prefs.getBoolean(p + "icon_shadow", idleIconShadow))
+            .putString(KEY_PILL_SHAPE, prefs.getString(p + "pill_shape", pillShapeStyle.key))
+            .putFloat(KEY_PILL_BORDER, prefs.getFloat(p + "pill_border", pillBorderWidthDp))
+            .putString(KEY_EXPAND_ANIM, prefs.getString(p + "expand_anim", expandAnimStyle.key))
             .apply()
         return true
     }
@@ -361,6 +400,12 @@ class IslandPrefs(context: Context) {
         private const val KEY_EDGE_LENGTH = "edge_height_dp"
         private const val KEY_EDGE_MARGIN = "edge_margin_dp"
         private const val KEY_CORNER_PCT = "corner_radius_pct"
+        // v1.3.6
+        private const val KEY_PILL_SHAPE = "pill_shape_style"
+        private const val KEY_PILL_BORDER = "pill_border_width_dp"
+        private const val KEY_EXPAND_ANIM = "expand_anim_style"
+        const val KEY_PILL_SHAPE_NAME = "pill_shape_style"
+        const val KEY_EXPAND_ANIM_NAME = "expand_anim_style"
         private const val KEY_ALPHA_PCT = "pill_alpha_pct"
         private const val KEY_IDLE_AUTO_DIM = "idle_auto_dim"
         private const val KEY_BORDER_GLOW = "border_glow"
