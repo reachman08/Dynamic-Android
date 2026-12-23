@@ -101,5 +101,10 @@ data class NotifInfo(
     val pendingIntent: PendingIntent?,
     val postedAt: Long,
     val isKakao: Boolean = false,
-    val isLine: Boolean = false
+    val isLine: Boolean = false,
+    // v1.3.0: 카테고리별 모프 프로필 + 진행률 + 고정 알림(통화·타이머·내비·전송) + 알림 키
+    val profile: IslandProfileType = IslandProfileType.MESSAGING,
+    val progress: Int = -1,
+    val sticky: Boolean = false,
+    val key: String = ""
 )

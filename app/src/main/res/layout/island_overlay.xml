@@ -14,60 +14,135 @@
         android:focusable="false"
         android:clipChildren="true">
 
-        <!-- 컴팩트 알약 내용: 미니 앨범 아트 + 파형 / 충전 아이콘 + % -->
+        <!-- 컴팩트 가로 알약 내용 (v1.3.0: 27dp 얇은 두께에 맞춘 슬림 구성 + 라벨 추가) -->
         <LinearLayout
             android:id="@+id/compactContent"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:paddingStart="5dp"
-            android:paddingEnd="8dp">
+            android:paddingStart="4dp"
+            android:paddingEnd="7dp">
 
             <ImageView
                 android:id="@+id/compactArt"
-                android:layout_width="26dp"
-                android:layout_height="26dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:scaleType="centerCrop"
                 android:contentDescription="@null" />
 
-            <Space
+            <TextView
+                android:id="@+id/compactLabel"
                 android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:gravity="center_vertical"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="invisible" />
 
             <com.jihoon.dynamicisland.WaveformView
                 android:id="@+id/compactWave"
-                android:layout_width="34dp"
-                android:layout_height="16dp" />
+                android:layout_width="30dp"
+                android:layout_height="12dp" />
 
             <LinearLayout
                 android:id="@+id/compactChargingGroup"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:layout_weight="1"
                 android:orientation="horizontal"
                 android:gravity="center"
                 android:visibility="gone">
 
                 <ImageView
                     android:id="@+id/compactBolt"
-                    android:layout_width="16dp"
-                    android:layout_height="16dp"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
                     android:src="@drawable/ic_bolt"
                     android:contentDescription="@null" />
 
                 <TextView
                     android:id="@+id/compactPercent"
-                    android:layout_width="46dp"
-                    android:layout_height="20dp"
-                    android:layout_marginStart="4dp"
+                    android:layout_width="40dp"
+                    android:layout_height="18dp"
+                    android:layout_marginStart="3dp"
                     android:includeFontPadding="false"
                     android:gravity="center_vertical|start"
                     android:textColor="@color/ok"
-                    android:textSize="14sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
             </LinearLayout>
+        </LinearLayout>
+
+        <!-- v1.3.0 세로 엣지 패널 슬림 바 내용 (기본 폭 24dp) -->
+        <LinearLayout
+            android:id="@+id/verticalCompact"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:gravity="center_horizontal"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:visibility="gone">
+
+            <View
+                android:id="@+id/vStatusDot"
+                android:layout_width="5dp"
+                android:layout_height="5dp"
+                android:background="@drawable/bg_dot" />
+
+            <ImageView
+                android:id="@+id/vArt"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_marginTop="3dp"
+                android:scaleType="centerCrop"
+                android:contentDescription="@null" />
+
+            <com.jihoon.dynamicisland.WaveformView
+                android:id="@+id/vWave"
+                android:layout_width="10dp"
+                android:layout_height="24dp"
+                android:layout_marginTop="3dp" />
+
+            <ImageView
+                android:id="@+id/vBolt"
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:layout_marginTop="2dp"
+                android:src="@drawable/ic_bolt"
+                android:contentDescription="@null"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/vPercent"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:includeFontPadding="false"
+                android:gravity="center"
+                android:textColor="@color/ok"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <ImageButton
+                android:id="@+id/vPlay"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:layout_marginTop="2dp"
+                android:padding="0dp"
+                android:scaleType="centerInside"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_play"
+                android:contentDescription="@string/cd_play_pause"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- 펼친 미디어 카드 -->
@@ -173,7 +248,7 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- 펼친 알림 카드 -->
+        <!-- 펼친 알림 카드 (v1.3.0: 프로필별 높이·모서리·글로우는 IslandMorphLayout 이 그림) -->
         <LinearLayout
             android:id="@+id/notifExpanded"
             android:layout_width="match_parent"

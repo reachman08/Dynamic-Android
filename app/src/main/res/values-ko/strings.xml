@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Dynamic Android</string>
     <string name="main_title">Dynamic Android</string>
-    <string name="main_subtitle">카메라 펀치홀 주변에 떠다니는 알약 오버레이</string>
+    <string name="main_subtitle">카메라·화면 어디든 자유롭게 띄우는 알약 오버레이</string>
     <string name="status_running">● 실행 중</string>
     <string name="status_stopped">● 꺼져 있음</string>
     <string name="btn_start">Dynamic Android 켜기</string>
@@ -10,37 +10,54 @@
 
     <string name="section_permissions">① 권한 허용</string>
     <string name="perm_overlay_title">다른 앱 위에 표시</string>
-    <string name="perm_overlay_desc">상단 알약을 화면 위에 띄우려면 꼭 필요해요.</string>
+    <string name="perm_overlay_desc">알약을 화면 위에 띄우려면 꼭 필요해요.</string>
     <string name="perm_notif_title">알림 접근 허용</string>
     <string name="perm_notif_desc">카톡·LINE·문자·이메일·음악 재생을 읽어 오려면 필요해요.</string>
     <string name="perm_status_granted">허용됨</string>
     <string name="perm_status_needed">권한 필요 · 눌러서 설정</string>
 
-    <string name="section_appearance">② 위치 · 크기 조절</string>
-    <string name="appearance_hint">카메라 구멍에 알약을 맞추고 크기를 바꿔 보세요. 바꾸는 즉시 화면에 반영돼요.</string>
-    <string name="slider_x">좌우 위치 (X)</string>
-    <string name="slider_y">위아래 위치 (Y)</string>
-    <string name="slider_width">기본 너비</string>
-    <string name="slider_height">기본 높이</string>
+    <string name="section_appearance">② 위치 · 크기 · 자유 배치</string>
+    <string name="appearance_hint">프리셋을 누르거나 알약을 길게 눌러 화면 어디든 옮겨 보세요. 바꾸는 즉시 화면에 반영돼요.</string>
+    <string name="preset_label">한 번에 위치 선택</string>
+    <string name="preset_camera">상단 중앙 (카메라)</string>
+    <string name="preset_center">화면 중앙</string>
+    <string name="preset_lower">중앙 약간 아래 (한 손 추천)</string>
+    <string name="preset_bottom">최하단 중앙</string>
+    <string name="preset_edge_left">왼쪽 엣지 (세로 패널)</string>
+    <string name="preset_edge_right">오른쪽 엣지 (세로 패널)</string>
+    <string name="orientation_label">모양 방향</string>
+    <string name="orient_auto">자동</string>
+    <string name="orient_horizontal">가로 알약</string>
+    <string name="orient_vertical">세로 엣지 패널</string>
+    <string name="slider_x">가로 위치 (X)</string>
+    <string name="slider_y">세로 위치 (Y)</string>
+    <string name="slider_scale">크기 (너비)</string>
+    <string name="slider_thickness">두께 (높이)</string>
     <string name="value_dp">%1$d dp</string>
+    <string name="value_percent">%1$d%%</string>
+    <string name="pref_drag_to_move">길게 눌러 자유 이동</string>
+    <string name="pref_drag_to_move_desc">알약을 0.4초쯤 길게 누른 뒤 손가락으로 화면 어디든 끌어 옮겨요. 톡 누르면 펼치기.</string>
+    <string name="pref_snap_edge">가장자리에 붙이기</string>
+    <string name="pref_snap_edge_desc">손을 뗄 때 화면 좌우 가장자리 가까이에 있으면 가장자리 세로 패널로 붙어요.</string>
     <string name="pref_hide_when_idle">대기 중에는 숨기기</string>
     <string name="pref_hide_when_idle_desc">재생·알림·충전이 없을 때 알약을 숨겨요.</string>
 
     <string name="section_tests">③ 바로 테스트</string>
-    <string name="tests_hint">켜 둔 상태에서 눌러 보세요. 알림·충전·펼치기 애니메이션을 바로 확인할 수 있어요.</string>
+    <string name="tests_hint">켜 둔 상태에서 눌러 보세요. 알림·충전·펼치기와 13종 모프 프로필을 바로 확인할 수 있어요.</string>
     <string name="btn_test_notification">카톡/LINE 알림 테스트</string>
     <string name="btn_test_charging">충전 테스트</string>
     <string name="btn_test_expand">펼치기 테스트</string>
+    <string name="btn_test_profiles">모프 프로필 미리보기 (누를 때마다 다음)</string>
     <string name="test_choose_app">어떤 알림으로 테스트할까요?</string>
     <string name="test_generic_label">일반 앱 알림</string>
 
-    <string name="main_tip">사용 팁: 알약을 누르면 미디어 카드가 펼쳐지고, 카드를 다시 누르면 접혀요. 알림 카드를 누르면 해당 앱으로 바로 이동해요. \'다른 앱 위에 표시\'와 \'알림 접근\' 권한은 폰 설정에서 언제든 바꿀 수 있어요.</string>
+    <string name="main_tip">사용 팁: 알약을 톡 누르면 카드가 펼쳐지고, 길게 누른 채 끌면 화면 어디든 옮길 수 있어요. 알림 카드를 누르면 해당 앱으로 이동해요.</string>
     <string name="toast_need_overlay">먼저 \'다른 앱 위에 표시\' 권한을 허용해 주세요.</string>
 
     <string name="channel_service_name">Dynamic Android 실행 중</string>
     <string name="channel_service_desc">다이나믹 아일랜드 알약을 화면에 유지하는 알림</string>
     <string name="service_notification_title">Dynamic Android 실행 중</string>
-    <string name="service_notification_text">알약이 화면 상단에 표시되고 있어요.</string>
+    <string name="service_notification_text">알약이 화면에 표시되고 있어요.</string>
     <string name="notification_listener_label">Dynamic Android 알림 접근</string>
 
     <string name="cd_prev">이전 곡</string>
@@ -56,6 +73,11 @@
     <string name="app_name_yahoo_mail">야후 메일</string>
     <string name="app_name_sms">문자</string>
     <string name="app_name_email">이메일</string>
+    <string name="app_name_clock">시계</string>
+    <string name="app_name_confirm">확인</string>
+    <string name="app_name_phone">전화</string>
+    <string name="app_name_transfer">파일 전송</string>
+    <string name="app_name_calendar">캘린더</string>
 
     <string name="test_kakao_sender">민수</string>
     <string name="test_kakao_body">오늘 저녁에 시간 있어? 같이 저녁 먹자 😊</string>
@@ -66,6 +88,15 @@
 
     <string name="demo_title">Dynamic Android</string>
     <string name="demo_subtitle">펼치기 미리보기</string>
+    <string name="demo_nav_title">900 m · Page St</string>
+    <string name="demo_nav_body">직진 후 좌회전</string>
+    <string name="demo_ai_body">새 소식 · 에메랄드 글로우 펄스</string>
+    <string name="demo_system_title">완료</string>
+    <string name="demo_system_body">인증이 완료되었어요</string>
+    <string name="demo_transfer_title">파일 전송 중</string>
+    <string name="demo_transfer_body">진행 중 · 63%</string>
+    <string name="demo_alarm_title">07:00</string>
+    <string name="demo_alarm_body">아침 알람</string>
 
     <string name="notif_line_media_placeholder">사진이나 스티커를 보냈습니다</string>
     <string name="notif_kakao_media_placeholder">사진을 보냈습니다</string>
@@ -115,4 +146,30 @@
     <string name="capture_hint">스크린샷·화면 녹화 알림은 알약에 뜨지 않고, 화면 녹화 중에는 알약이 자동으로 숨어요.</string>
     <string name="pref_hide_in_capture">스크린샷·녹화에서 아일랜드 가리기</string>
     <string name="pref_hide_in_capture_desc">폰이 지원하면 스크린샷과 녹화 화면에 알약이 보이지 않게 해요. 스크린샷에 검은 네모가 찍히면 이 스위치를 꺼 주세요.</string>
+
+    <!-- v1.3.0: 영상 시청 중 자동 숨김 -->
+    <string name="section_video_hide">⑥ 영상 시청 중 자동 숨김</string>
+    <string name="video_hide_hint">YouTube·Netflix·TikTok 등 영상을 재생하거나 가로 전체화면일 때 알약을 자동으로 숨겨요. 일시정지하거나 영상 앱에서 나오면 다시 나타나요.</string>
+    <string name="pref_auto_hide_in_video">영상 재생 중 자동 숨기기</string>
+    <string name="pref_auto_hide_in_video_desc">YouTube·Shorts·Netflix·TikTok·Instagram Reels·VLC·MX Player 등 주요 영상 앱이 재생 중이면 알약을 숨겨요. 음악 전용 앱은 숨기지 않아요.</string>
+    <string name="pref_auto_hide_landscape">가로 모드에서 자동 숨김</string>
+    <string name="pref_auto_hide_landscape_desc">폰이 가로로 돌아가면(전체화면 영상·게임) 알약을 숨겨요. 음악 앱만 재생 중일 때는 숨기지 않아요.</string>
+    <string name="pref_video_hide_notifications">영상 중 알림도 함께 숨기기</string>
+    <string name="pref_video_hide_notifications_desc">끄면 영상 시청 중에도 전화·문자·카톡 알림 카드는 보여요.</string>
+    <string name="video_apps_note">지원 영상 앱: YouTube·Shorts·Netflix·Disney+·Prime Video·TikTok·Instagram·Twitch·Coupang Play·Wavve·Tving·Watcha·Abema·U-NEXT·VLC·MX Player·Samsung Video</string>
+
+    <!-- v1.3.0: 프로필 라벨 -->
+    <string name="call_incoming_body">수신 전화</string>
+    <string name="call_active">통화 중</string>
+    <string name="ringer_sound">소리 모드</string>
+    <string name="ringer_vibrate">진동 모드</string>
+    <string name="ringer_silent">무음 모드</string>
+    <string name="bluetooth_connected">연결됨</string>
+    <string name="bluetooth_audio_device">오디오 기기</string>
+    <string name="power_save_on">절전 모드 켜짐</string>
+    <string name="power_save_off">절전 모드 꺼짐</string>
+    <string name="low_battery_label">Low Battery</string>
+    <string name="timer_label">타이머</string>
+    <string name="transfer_done">완료</string>
+    <string name="navigation_label">길 안내</string>
 </resources>

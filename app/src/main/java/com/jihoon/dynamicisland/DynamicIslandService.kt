@@ -8,6 +8,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,14 +19,22 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.session.MediaController
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
@@ -39,19 +48,19 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.text.format.DateFormat
 import java.util.Date
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 화면 상단 카메라 펀치홀 주변에 다이나믹 아일랜드 알약을 띄우는 포그라운드 서비스입니다.
+ * 다이나믹 아일랜드 알약 오버레이 서비스 (v1.3.0).
  *
- * - 컴팩트 알약(미니 앨범 아트 + 파형 / 충전 아이콘 + %)과 펼친 카드(미디어 컨트롤 / 알림)를
- *   IslandMorphLayout 위에서 requestLayout 없이 부드럽게 모프·교차 페이드합니다(v1.2.0).
- * - TYPE_APPLICATION_OVERLAY + LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES + FLAG_LAYOUT_IN_SCREEN 으로
- *   상태바·카메라 구멍 위까지 올라갑니다.
- * - 터치는 알약/카드가 실제로 그려진 영역에서만 받고, 나머지 화면 터치는 아래 앱으로 통과시킵니다.
+ * - v1.2.0: IslandMorphLayout 위에서 requestLayout 없이 120Hz 모프·교차 페이드.
+ * - v1.3.0: 카메라 펀치홀 고정을 탈피한 자유 배치(6종 프리셋·길게 눌러 드래그·비율 저장)와
+ *   세로 엣지 패널 모드, 영상 재생/가로 모드 자동 숨김, 13종 앱/이벤트별 모프 프로필
+ *   (MUSIC·NAVIGATION·MESSAGING·AI_APP·TIMER·BATTERY·SYSTEM_EVENT·CALL·TRANSFER·
+ *    RINGER_MODE·BLUETOOTH·ALARM_CALENDAR·POWER_SAVE)을 지원합니다.
  */
 class DynamicIslandService : Service() {
 
@@ -63,30 +72,42 @@ class DynamicIslandService : Service() {
         const val ACTION_TEST_NOTIFICATION = "com.jihoon.dynamicisland.action.TEST_NOTIFICATION"
         const val ACTION_TEST_CHARGING = "com.jihoon.dynamicisland.action.TEST_CHARGING"
         const val ACTION_TEST_EXPAND = "com.jihoon.dynamicisland.action.TEST_EXPAND"
+        const val ACTION_TEST_PROFILE = "com.jihoon.dynamicisland.action.TEST_PROFILE"
         const val EXTRA_TEST_TYPE = "test_type"
         const val TEST_TYPE_KAKAO = 0
         const val TEST_TYPE_LINE = 1
         const val TEST_TYPE_GENERIC = 2
+        const val PROFILE_DEMO_COUNT = 14
 
         const val NOTIFICATION_CHANNEL_ID = "dynamic_island_service"
         const val FOREGROUND_NOTIFICATION_ID = 7101
 
         private const val NOTIFICATION_SHOW_MS = 4500L
+        private const val STICKY_COLLAPSE_MS = 5200L
         private const val CHARGING_SHOW_MS = 3400L
+        private const val LOW_BATTERY_SHOW_MS = 4200L
+        private const val TRANSFER_DONE_SHOW_MS = 1800L
+        private const val TRANSIENT_SHOW_MS = 2300L
+        private const val DRAG_LONG_PRESS_MS = 380L
+
         private const val MEDIA_CARD_HEIGHT_DP = 148f
-        private const val NOTIF_CARD_HEIGHT_DP = 112f
         private const val EXPANDED_RADIUS_DP = 26f
         private const val EXPANDED_MAX_WIDTH_DP = 400f
         private const val EXPANDED_SIDE_MARGIN_DP = 12f
+
+        // v1.3.0 세로 엣지 패널 슬림 바 (요청 22~26dp 범위 → 24dp)
+        private const val EDGE_BAR_W_DP = 24f
+        private const val EDGE_BAR_H_DP = 104f
+        private const val EDGE_EXPANDED_MAX_W_DP = 330f
+        private const val DUAL_BUBBLE_D_DP = 30f
+        private const val DUAL_BUBBLE_GAP_DP = 6f
 
         // v1.2.0 애니메이션: 펼침은 살짝 스프링, 접힘은 부드러운 감속 곡선
         private const val EXPAND_DURATION_MS = 380L
         private const val COLLAPSE_DURATION_MS = 320L
         private const val EXPAND_OVERSHOOT_TENSION = 0.85f
-        // 전환 중에만 창을 최대 크기보다 약간 큰 "박스"로 키워 두고, 끝나면 정확한 크기로 줄입니다.
         private const val BOX_MARGIN_FACTOR = 1.08f
         private const val BOX_MARGIN_DP = 10f
-        // 카메라 구멍 속으로 빨려 들어가는 숨김 / 구멍에서 나타나는 등장 애니메이션
         private const val HIDE_DURATION_MS = 280L
         private const val EMERGE_DURATION_MS = 340L
         private const val DOT_SIZE_DP = 24f
@@ -98,10 +119,22 @@ class DynamicIslandService : Service() {
         @Volatile
         var instance: DynamicIslandService? = null
             private set
+
+        /** v1.3.0: 블루투스/유선 이어폰 등 오디오 기기 연결 감지 대상 */
+        private val HEADSET_TYPES = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER
+        )
     }
 
-    private enum class Mode { HIDDEN, IDLE, MEDIA_COMPACT, MEDIA_EXPANDED, NOTIFICATION, CHARGING, DEMO_EXPANDED }
-    private enum class Cat { NONE, COMPACT, MEDIA, NOTIF }
+    private enum class Mode { HIDDEN, IDLE, COMPACT, MEDIA_EXPANDED, NOTIF_EXPANDED, DEMO_EXPANDED }
+    private enum class Cat { NONE, COMPACT, VCOMPACT, MEDIA, NOTIF }
+    private data class TransientEvent(val profile: IslandProfileType, val label: String, val sub: String = "")
 
     private lateinit var prefs: IslandPrefs
     private lateinit var windowManager: WindowManager
@@ -112,10 +145,18 @@ class DynamicIslandService : Service() {
     private var morphView: IslandMorphLayout? = null
     private var compactContent: LinearLayout? = null
     private var compactArt: ImageView? = null
+    private var compactLabel: TextView? = null
     private var compactWave: WaveformView? = null
     private var compactChargingGroup: LinearLayout? = null
     private var compactBolt: ImageView? = null
     private var compactPercent: TextView? = null
+    private var verticalCompact: LinearLayout? = null
+    private var vStatusDot: View? = null
+    private var vArt: ImageView? = null
+    private var vWave: WaveformView? = null
+    private var vBolt: ImageView? = null
+    private var vPercent: TextView? = null
+    private var vPlay: ImageButton? = null
     private var mediaExpanded: LinearLayout? = null
     private var mediaArt: ImageView? = null
     private var mediaTitle: TextView? = null
@@ -134,6 +175,7 @@ class DynamicIslandService : Service() {
     // 현재 상태
     private var displayMode: Mode = Mode.HIDDEN
     private var currentCat: Cat = Cat.NONE
+    private var currentProfile: IslandProfileType = IslandProfileType.IDLE
     private var currentExpanded: Boolean = false
     private var visible: Boolean = false
     private var currentW: Float = 0f
@@ -142,18 +184,40 @@ class DynamicIslandService : Service() {
     private var currentTop: Float = 0f
     private var currentCenterX: Float = 0f
     private var currentStroke: Int? = null
+    private var stateReserveW: Float = 0f
 
     private var mediaInfo: MediaInfo? = null
     private var notification: NotifInfo? = null
     private var chargingLevel: Int? = null
     private var userExpanded: Boolean = false
     private var demoActive: Boolean = false
+    private var demoProfileIndex: Int = -1
     private var lastCharging: Boolean = false
     private var lastCountedLevel: Int = Int.MIN_VALUE
 
     /** v1.1.1: 화면 녹화가 진행 중이면 알약을 완전히 숨김 */
     @Volatile
     private var screenRecordingActive: Boolean = IslandNotificationListener.isScreenRecordingActive
+
+    // ---- v1.3.0 상태 ----
+    private var videoPlaying: Boolean = false
+    private var musicOnlyPlaying: Boolean = false
+    private var notifCollapsed: Boolean = false
+    private var transferDone: Boolean = false
+    private var callStartElapsed: Long = 0L
+    private var transient: TransientEvent? = null
+    private var lowBatteryLevel: Int? = null
+    private var lowBatteryNotified: Boolean = false
+    private var lastBatteryLevel: Int = 100
+    private var lastRingerMode: Int = -1
+    private var lastPowerSave: Boolean? = null
+
+    // 드래그 상태
+    private var draggingNow: Boolean = false
+    private var dragTapCancelled: Boolean = false
+    private var dragMoved: Boolean = false
+    private var dragDownRawX: Float = 0f
+    private var dragDownRawY: Float = 0f
 
     // 애니메이터와 타이머
     private var sizeAnimator: ValueAnimator? = null
@@ -163,6 +227,9 @@ class DynamicIslandService : Service() {
     private var boltAnimator: ValueAnimator? = null
     private var notificationTimeout: Runnable? = null
     private var chargingTimeout: Runnable? = null
+    private var transientTimeout: Runnable? = null
+    private var lowBatteryTimeout: Runnable? = null
+    private var transferDoneTimeout: Runnable? = null
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -170,7 +237,28 @@ class DynamicIslandService : Service() {
         override fun run() {
             if (!visible || displayMode != Mode.MEDIA_EXPANDED || mediaInfo == null) return
             updateMediaProgress()
-            handler.postDelayed(this, 500L)
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    private val callTicker = object : Runnable {
+        override fun run() {
+            if (!visible || displayMode != Mode.COMPACT) return
+            val n = notification ?: return
+            if (n.profile != IslandProfileType.CALL || !notifCollapsed) return
+            compactLabel?.text = callLabelText()
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    private val dragLongPressRunnable = Runnable {
+        if (!draggingNow && visible && displayMode != Mode.HIDDEN) {
+            draggingNow = true
+            dragMoved = false
+            sizeAnimator?.cancel(); sizeAnimator = null
+            emergeAnimator?.cancel(); emergeAnimator = null
+            hideAnimator?.cancel(); hideAnimator = null
+            morphView?.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
     }
 
@@ -178,6 +266,50 @@ class DynamicIslandService : Service() {
         if (rootView != null) {
             if (key == null || key == IslandPrefs.KEY_HIDE_IN_CAPTURE) applyCapturePolicy()
             applyMode()
+        }
+    }
+
+    // v1.3.0 수신기들 (권한 추가 없음)
+    private val ringerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val am = getSystemService(AudioManager::class.java) ?: return
+            val mode = am.ringerMode
+            if (mode == lastRingerMode) return
+            lastRingerMode = mode
+            val label = when (mode) {
+                AudioManager.RINGER_MODE_SILENT -> getString(R.string.ringer_silent)
+                AudioManager.RINGER_MODE_VIBRATE -> getString(R.string.ringer_vibrate)
+                else -> getString(R.string.ringer_sound)
+            }
+            showTransient(IslandProfileType.RINGER_MODE, label, "", 2200L)
+        }
+    }
+
+    private val powerSaveReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            val on = pm.isPowerSaveMode
+            if (lastPowerSave == on) return
+            lastPowerSave = on
+            val label = getString(if (on) R.string.power_save_on else R.string.power_save_off)
+            showTransient(IslandProfileType.POWER_SAVE, label, "", 2200L)
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            val devices = addedDevices ?: return
+            val device = devices.firstOrNull { it.type in HEADSET_TYPES } ?: return
+            val name = try {
+                device.productName?.toString()?.trim().orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            val label = name.ifEmpty { getString(R.string.bluetooth_audio_device) }
+            showTransient(IslandProfileType.BLUETOOTH, label, getString(R.string.bluetooth_connected), 2600L)
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
         }
     }
 
@@ -190,7 +322,6 @@ class DynamicIslandService : Service() {
         prefs = IslandPrefs(this)
         windowManager = getSystemService(WindowManager::class.java)
 
-        // v1.1.1: 서비스가 새로 시작될 때도 현재 화면 녹화 상태를 이어받습니다.
         screenRecordingActive = IslandNotificationListener.isScreenRecordingActive
 
         createNotificationChannel()
@@ -199,8 +330,10 @@ class DynamicIslandService : Service() {
 
         prefs.registerListener(prefListener)
 
-        // 맨 처음 등록될 때 이미 충전 중이었다면 충전 애니메이션을 자동으로 띄우지 않습니다.
         lastCharging = BatteryReceiver.isCurrentlyCharging(this)
+        lastBatteryLevel = BatteryReceiver.readBatteryPercent(this)
+        lowBatteryNotified = lastBatteryLevel in 1..20
+
         batteryReceiver = BatteryReceiver { level, charging, action ->
             onBatteryEvent(level, charging, action)
         }
@@ -215,7 +348,39 @@ class DynamicIslandService : Service() {
             Log.w(TAG, "Battery receiver register failed", e)
         }
 
+        registerSystemListeners()
+
         handler.post { IslandNotificationListener.instance?.refreshNow() }
+    }
+
+    private fun registerSystemListeners() {
+        try {
+            val am = getSystemService(AudioManager::class.java)
+            lastRingerMode = am?.ringerMode ?: -1
+            am?.registerAudioDeviceCallback(audioDeviceCallback, handler)
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio manager hook failed", e)
+        }
+        try {
+            registerReceiver(
+                ringerReceiver,
+                IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION),
+                Context.RECEIVER_NOT_EXPORTED
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Ringer receiver register failed", e)
+        }
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            lastPowerSave = pm?.isPowerSaveMode
+            registerReceiver(
+                powerSaveReceiver,
+                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                Context.RECEIVER_NOT_EXPORTED
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Power save receiver register failed", e)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -241,6 +406,9 @@ class DynamicIslandService : Service() {
             ACTION_TEST_EXPAND -> {
                 onTestExpand()
             }
+            ACTION_TEST_PROFILE -> {
+                onTestProfile()
+            }
             else -> {
                 IslandNotificationListener.instance?.refreshNow()
                 applyMode()
@@ -260,12 +428,28 @@ class DynamicIslandService : Service() {
         handler.removeCallbacksAndMessages(null)
         notificationTimeout?.let { handler.removeCallbacks(it) }
         chargingTimeout?.let { handler.removeCallbacks(it) }
+        transientTimeout?.let { handler.removeCallbacks(it) }
+        lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+        transferDoneTimeout?.let { handler.removeCallbacks(it) }
+        handler.removeCallbacks(dragLongPressRunnable)
         try {
             prefs.unregisterListener(prefListener)
         } catch (_: Exception) {
         }
         try {
             unregisterReceiver(batteryReceiver)
+        } catch (_: Exception) {
+        }
+        try {
+            unregisterReceiver(ringerReceiver)
+        } catch (_: Exception) {
+        }
+        try {
+            unregisterReceiver(powerSaveReceiver)
+        } catch (_: Exception) {
+        }
+        try {
+            getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(audioDeviceCallback)
         } catch (_: Exception) {
         }
         cancelAnimators()
@@ -290,13 +474,21 @@ class DynamicIslandService : Service() {
         val v = LayoutInflater.from(this).inflate(R.layout.island_overlay, null) as? FrameLayout ?: return
 
         rootView = v
-        morphView = v.findViewById<IslandMorphLayout>(R.id.islandHost)
+        morphView = v.findViewById(R.id.islandHost)
         compactContent = v.findViewById(R.id.compactContent)
         compactArt = v.findViewById(R.id.compactArt)
+        compactLabel = v.findViewById(R.id.compactLabel)
         compactWave = v.findViewById(R.id.compactWave)
         compactChargingGroup = v.findViewById(R.id.compactChargingGroup)
         compactBolt = v.findViewById(R.id.compactBolt)
         compactPercent = v.findViewById(R.id.compactPercent)
+        verticalCompact = v.findViewById(R.id.verticalCompact)
+        vStatusDot = v.findViewById(R.id.vStatusDot)
+        vArt = v.findViewById(R.id.vArt)
+        vWave = v.findViewById(R.id.vWave)
+        vBolt = v.findViewById(R.id.vBolt)
+        vPercent = v.findViewById(R.id.vPercent)
+        vPlay = v.findViewById(R.id.vPlay)
         mediaExpanded = v.findViewById(R.id.mediaExpanded)
         mediaArt = v.findViewById(R.id.mediaArt)
         mediaTitle = v.findViewById(R.id.mediaTitle)
@@ -312,8 +504,8 @@ class DynamicIslandService : Service() {
         notifBody = v.findViewById(R.id.notifBody)
         notifTime = v.findViewById(R.id.notifTime)
 
-        // 둥근 클리핑: 앨범 아트는 원형, 알림 아이콘은 둥근 사각형
-        // (알약/카드 본체의 검은 채우기·테두리·클리핑은 IslandMorphLayout.dispatchDraw 가 직접 그립니다.)
+        vWave?.vertical = true
+
         val ovalOutline = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setOval(0, 0, view.width, view.height)
@@ -323,6 +515,8 @@ class DynamicIslandService : Service() {
         compactArt?.clipToOutline = true
         mediaArt?.outlineProvider = ovalOutline
         mediaArt?.clipToOutline = true
+        vArt?.outlineProvider = ovalOutline
+        vArt?.clipToOutline = true
 
         notifIcon?.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
@@ -331,15 +525,56 @@ class DynamicIslandService : Service() {
         }
         notifIcon?.clipToOutline = true
 
-        morphView?.setOnClickListener { onHostTapped() }
+        morphView?.setOnTouchListener(object : View.OnTouchListener {
+            override fun onTouch(view: View, e: MotionEvent): Boolean {
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dragDownRawX = e.rawX
+                        dragDownRawY = e.rawY
+                        dragTapCancelled = false
+                        dragMoved = false
+                        draggingNow = false
+                        if (prefs.dragToMove) handler.postDelayed(dragLongPressRunnable, DRAG_LONG_PRESS_MS)
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = e.rawX - dragDownRawX
+                        val dy = e.rawY - dragDownRawY
+                        if (draggingNow) {
+                            if (!dragMoved && (abs(dx) > dpF(6f) || abs(dy) > dpF(6f))) dragMoved = true
+                            if (dragMoved) moveWindowByCenter(e.rawX, e.rawY)
+                        } else {
+                            if (abs(dx) > dpF(14f) || abs(dy) > dpF(14f)) {
+                                dragTapCancelled = true
+                                handler.removeCallbacks(dragLongPressRunnable)
+                            }
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        handler.removeCallbacks(dragLongPressRunnable)
+                        val wasDrag = draggingNow
+                        draggingNow = false
+                        if (wasDrag && dragMoved) {
+                            finishDrag()
+                        } else if (e.actionMasked == MotionEvent.ACTION_UP && !dragTapCancelled) {
+                            view.performClick()
+                            onHostTapped()
+                        }
+                        return true
+                    }
+                }
+                return false
+            }
+        })
         btnPrev?.setOnClickListener { transport { it.skipToPrevious() } }
         btnPlay?.setOnClickListener { onPlayPauseTapped() }
         btnNext?.setOnClickListener { transport { it.skipToNext() } }
+        vPlay?.setOnClickListener { onPlayPauseTapped() }
 
-        // 창 크기를 알약/카드 크기와 똑같이 맞춰서, 그 바깥 화면 터치는 아래 앱으로 그대로 통과시킵니다.
-        val initW = max(1, dp(prefs.pillWidthDp))
+        val initW = max(1, dp(prefs.effectivePillWidthDp))
         val initH = max(1, dp(prefs.pillHeightDp))
-        val initCenterX = screenWidthPx() / 2f + dpF(prefs.offsetXDp.toFloat())
+        val (initX, initY) = computeWindowXy(initW, initH)
         val lp = WindowManager.LayoutParams(
             initW,
             initH,
@@ -348,8 +583,8 @@ class DynamicIslandService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (initCenterX - initW / 2f).toInt()
-            y = dp(prefs.offsetYDp)
+            x = initX
+            y = initY
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             fitInsetsTypes = 0
@@ -369,7 +604,6 @@ class DynamicIslandService : Service() {
 
     // -------------------------------------------------------------- public API
 
-    /** v1.1.1: 오버레이 창 플래그. '캡처·녹화에서 가리기'가 켜져 있으면 FLAG_SECURE 를 더합니다. */
     private fun overlayWindowFlags(): Int {
         var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -379,7 +613,6 @@ class DynamicIslandService : Service() {
         return flags
     }
 
-    /** v1.1.1: '캡처·녹화에서 가리기' 스위치가 바뀌면 이미 떠 있는 창의 FLAG_SECURE 를 바로 갱신합니다. */
     private fun applyCapturePolicy() {
         val root = rootView ?: return
         val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
@@ -397,11 +630,6 @@ class DynamicIslandService : Service() {
         }
     }
 
-    /**
-     * v1.1.1: 화면 녹화 시작/종료를 알려 줍니다.
-     * true 이면 애니메이션 없이 바로 알약을 숨겨 녹화 화면에 찍히지 않게 하고,
-     * false 이면 평소 상태로 돌아갑니다.
-     */
     fun setScreenRecordingActive(active: Boolean) {
         if (screenRecordingActive == active) return
         screenRecordingActive = active
@@ -416,13 +644,23 @@ class DynamicIslandService : Service() {
     fun onMediaChanged(info: MediaInfo?) {
         mediaInfo = info
         if (info == null) userExpanded = false
-        if (notification == null && chargingLevel == null && !demoActive) {
-            applyMode()
+        if (rootView != null) applyMode()
+    }
+
+    /** v1.3.0: 미디어 세션 중 영상 앱 재생 여부 (영상 자동 숨김용) */
+    fun onPlaybackPresence(video: Boolean, musicOnly: Boolean) {
+        if (videoPlaying == video && musicOnlyPlaying == musicOnly) return
+        videoPlaying = video
+        musicOnlyPlaying = musicOnly
+        if (rootView != null) {
+            if (Looper.myLooper() == Looper.getMainLooper()) applyMode() else handler.post { applyMode() }
         }
     }
 
     /** IslandNotificationListener 에서 새 알림이 올 때 호출 */
     fun onNotificationReceived(info: NotifInfo) {
+        val prevKey = notification?.key
+        val sameKey = info.key.isNotEmpty() && info.key == prevKey
         notification = info
         demoActive = false
         chargingTimeout?.let { handler.removeCallbacks(it) }
@@ -433,37 +671,148 @@ class DynamicIslandService : Service() {
             chargingPercentAnimator?.cancel()
         }
         notificationTimeout?.let { handler.removeCallbacks(it) }
+        notificationTimeout = null
+        transferDoneTimeout?.let { handler.removeCallbacks(it) }
+        transferDoneTimeout = null
+        if (!sameKey) {
+            notifCollapsed = false
+            transferDone = false
+            if (info.profile == IslandProfileType.CALL) callStartElapsed = SystemClock.elapsedRealtime()
+        }
+
+        if (info.profile == IslandProfileType.TRANSFER) {
+            if (info.progress >= 100) {
+                transferDone = true
+                val r = Runnable {
+                    transferDoneTimeout = null
+                    transferDone = false
+                    if (notification?.key == info.key) notification = null
+                    applyMode()
+                }
+                transferDoneTimeout = r
+                handler.postDelayed(r, TRANSFER_DONE_SHOW_MS)
+            } else {
+                transferDone = false
+            }
+        }
+
+        if (info.sticky) {
+            if (info.profile == IslandProfileType.CALL || info.profile == IslandProfileType.TIMER ||
+                info.profile == IslandProfileType.NAVIGATION
+            ) {
+                val r = Runnable {
+                    notificationTimeout = null
+                    if (notification?.key == info.key) {
+                        notifCollapsed = true
+                        applyMode()
+                    }
+                }
+                notificationTimeout = r
+                handler.postDelayed(r, STICKY_COLLAPSE_MS)
+            }
+            // TRANSFER sticky 는 진행률이 갱신되는 동안 유지 (제거 시 onNotificationRemovedByKey)
+        } else {
+            val r = Runnable {
+                notificationTimeout = null
+                if (notification?.key == info.key) notification = null
+                notifCollapsed = false
+                transferDone = false
+                applyMode()
+            }
+            notificationTimeout = r
+            val delay = if (info.profile == IslandProfileType.TRANSFER) 3000L else NOTIFICATION_SHOW_MS
+            handler.postDelayed(r, delay)
+        }
+        applyMode()
+    }
+
+    /** v1.3.0: 고정 알림(통화·타이머·내비·전송)이 사라졌을 때 */
+    fun onNotificationRemovedByKey(key: String) {
+        if (notification?.key != key) return
+        notificationTimeout?.let { handler.removeCallbacks(it) }
+        notificationTimeout = null
+        transferDoneTimeout?.let { handler.removeCallbacks(it) }
+        transferDoneTimeout = null
+        notification = null
+        notifCollapsed = false
+        transferDone = false
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            if (rootView != null) applyMode()
+        } else {
+            handler.post { if (rootView != null) applyMode() }
+        }
+    }
+
+    private fun showTransient(profile: IslandProfileType, label: String, sub: String = "", durationMs: Long = TRANSIENT_SHOW_MS) {
+        transientTimeout?.let { handler.removeCallbacks(it) }
+        transient = TransientEvent(profile, label, sub)
         val r = Runnable {
-            notificationTimeout = null
-            notification = null
+            transientTimeout = null
+            transient = null
             applyMode()
         }
-        notificationTimeout = r
-        handler.postDelayed(r, NOTIFICATION_SHOW_MS)
+        transientTimeout = r
+        handler.postDelayed(r, durationMs)
         applyMode()
     }
 
     // ------------------------------------------------------------------ mode
 
+    /** v1.3.0: 영상 자동 숨김 조건 (영상 앱 세션 재생 중이거나 가로 모드) */
+    private fun videoHideActive(): Boolean {
+        if (!prefs.autoHideInVideo) return false
+        if (videoPlaying) return true
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (!prefs.autoHideInLandscape || !landscape) return false
+        // 음악 전용 앱만 재생 중이면 가로 모드여도 숨기지 않음
+        if (musicOnlyPlaying && !videoPlaying) return false
+        return true
+    }
+
     private fun computeMode(): Mode {
-        // v1.1.1: 화면 녹화 중에는 어떤 알림·음악·충전보다도 우선해서 숨깁니다. (기능 자체를 막지는 않음)
         if (screenRecordingActive) return Mode.HIDDEN
-        if (notification != null) return Mode.NOTIFICATION
-        if (chargingLevel != null) return Mode.CHARGING
+        val vhide = videoHideActive()
+        if (vhide && prefs.videoHideNotifications) return Mode.HIDDEN
+        if (notification != null) {
+            val n = notification!!
+            return when {
+                n.profile == IslandProfileType.TRANSFER -> Mode.COMPACT
+                notifCollapsed -> Mode.COMPACT
+                else -> Mode.NOTIF_EXPANDED
+            }
+        }
+        if (vhide) return Mode.HIDDEN
+        if (transient != null) return Mode.COMPACT
+        if (chargingLevel != null) return Mode.COMPACT
+        if (lowBatteryLevel != null) return Mode.COMPACT
         if (demoActive) return Mode.DEMO_EXPANDED
         val m = mediaInfo
         if (m != null) {
             if (userExpanded) return Mode.MEDIA_EXPANDED
-            if (m.isPlaying) return Mode.MEDIA_COMPACT
+            if (m.isPlaying) return Mode.COMPACT
         }
         return if (prefs.hideWhenIdle) Mode.HIDDEN else Mode.IDLE
     }
 
-    private fun categoryOf(mode: Mode): Cat = when (mode) {
-        Mode.IDLE, Mode.MEDIA_COMPACT, Mode.CHARGING -> Cat.COMPACT
-        Mode.MEDIA_EXPANDED, Mode.DEMO_EXPANDED -> Cat.MEDIA
-        Mode.NOTIFICATION -> Cat.NOTIF
-        Mode.HIDDEN -> Cat.NONE
+    private fun resolveProfile(mode: Mode): IslandProfileType = when (mode) {
+        Mode.HIDDEN, Mode.IDLE -> IslandProfileType.IDLE
+        Mode.MEDIA_EXPANDED, Mode.DEMO_EXPANDED -> IslandProfileType.MUSIC
+        Mode.NOTIF_EXPANDED -> notification?.profile ?: IslandProfileType.MESSAGING
+        Mode.COMPACT -> when {
+            notification != null -> {
+                val n = notification!!
+                when {
+                    n.profile == IslandProfileType.TRANSFER && transferDone -> IslandProfileType.SYSTEM_EVENT
+                    n.profile == IslandProfileType.TIMER && !prefs.isVerticalOrientation && mediaInfo?.isPlaying == true -> IslandProfileType.MUSIC
+                    else -> n.profile
+                }
+            }
+            transient != null -> transient!!.profile
+            chargingLevel != null -> IslandProfileType.BATTERY
+            lowBatteryLevel != null -> IslandProfileType.BATTERY
+            mediaInfo != null && mediaInfo!!.isPlaying -> IslandProfileType.MUSIC
+            else -> IslandProfileType.IDLE
+        }
     }
 
     private fun applyMode() {
@@ -474,92 +823,293 @@ class DynamicIslandService : Service() {
 
         if (mode == Mode.HIDDEN) {
             handler.removeCallbacks(progressTicker)
+            handler.removeCallbacks(callTicker)
             stopBolt()
             chargingPercentAnimator?.cancel()
             compactWave?.setPlaying(false)
-            // 화면 녹화로 숨기는 경우에는 녹화 화면에 남지 않도록 애니메이션 없이 즉시 숨깁니다.
+            vWave?.setPlaying(false)
             hideOverlay(immediate = screenRecordingActive)
             return
         }
 
-        val targetCat = categoryOf(mode)
-        val toExpanded = targetCat != Cat.COMPACT
-        val strokeAccent: Int? = if (mode == Mode.NOTIFICATION) {
-            notification?.accentColor ?: IslandColors.DEFAULT
-        } else {
-            null
+        val profile = resolveProfile(mode)
+        currentProfile = profile
+        val vertical = prefs.isVerticalOrientation
+        val lowBattery = mode == Mode.COMPACT && lowBatteryLevel != null && chargingLevel == null &&
+            notification == null && transient == null
+        val dual = mode == Mode.COMPACT && !vertical && notification?.profile == IslandProfileType.TIMER &&
+            notifCollapsed && mediaInfo?.isPlaying == true
+        val expanded = mode == Mode.MEDIA_EXPANDED || mode == Mode.DEMO_EXPANDED || mode == Mode.NOTIF_EXPANDED
+        val displayProfile = if (dual) IslandProfileType.MUSIC else profile
+        val spec = IslandMorphProfiles.spec(displayProfile, lowBattery)
+        val notifProfile = notification?.profile ?: profile
+        val notifSpec = IslandMorphProfiles.spec(notifProfile, false)
+
+        val targetCat = when {
+            mode == Mode.MEDIA_EXPANDED || mode == Mode.DEMO_EXPANDED -> Cat.MEDIA
+            mode == Mode.NOTIF_EXPANDED -> Cat.NOTIF
+            vertical -> Cat.VCOMPACT
+            else -> Cat.COMPACT
         }
 
-        configureContent(mode)
-        syncContentSizes()
+        applyContentSizes(mode, notifProfile, notifSpec, displayProfile)
 
-        val targetW = if (toExpanded) expandedWidthPx() else dpF(prefs.pillWidthDp.toFloat())
-        val targetH = when (mode) {
-            Mode.NOTIFICATION -> dpF(NOTIF_CARD_HEIGHT_DP)
-            Mode.MEDIA_EXPANDED, Mode.DEMO_EXPANDED -> dpF(MEDIA_CARD_HEIGHT_DP)
-            else -> dpF(prefs.pillHeightDp.toFloat())
+        var targetW: Float
+        var targetH: Float
+        var targetRadius: Float
+        var reserve = 0f
+        when (targetCat) {
+            Cat.COMPACT -> {
+                targetW = if (spec.compactWidthDp > 0f) dpF(spec.compactWidthDp) else dpF(prefs.effectivePillWidthDp.toFloat())
+                targetH = if (spec.compactHeightDp > 0f) dpF(spec.compactHeightDp) else dpF(prefs.pillHeightDp.toFloat())
+                targetRadius = if (spec.compactRadiusDp >= 0f) dpF(spec.compactRadiusDp) else targetH / 2f
+                if (dual) reserve = dpF(DUAL_BUBBLE_GAP_DP) + dpF(DUAL_BUBBLE_D_DP)
+            }
+            Cat.VCOMPACT -> {
+                targetW = dpF(EDGE_BAR_W_DP)
+                targetH = edgeBarHeightPx()
+                targetRadius = targetW / 2f
+            }
+            Cat.MEDIA -> {
+                targetW = expandedWidthPx(IslandProfileType.MUSIC)
+                targetH = dpF(MEDIA_CARD_HEIGHT_DP)
+                targetRadius = dpF(EXPANDED_RADIUS_DP)
+            }
+            Cat.NOTIF -> {
+                targetW = expandedWidthPx(notifProfile)
+                targetH = dpF(notifSpec.expandedHeightDp)
+                targetRadius = dpF(notifSpec.expandedRadiusDp)
+            }
+            Cat.NONE -> return
         }
-        val targetRadius = if (toExpanded) dpF(EXPANDED_RADIUS_DP) else targetH / 2f
+
+        val strokeAccent: Int? = when {
+            mode == Mode.NOTIF_EXPANDED -> profileAccent(notifProfile, notification)
+            targetCat == Cat.COMPACT && (displayProfile == IslandProfileType.AI_APP ||
+                displayProfile == IslandProfileType.CALL ||
+                displayProfile == IslandProfileType.TRANSFER ||
+                displayProfile == IslandProfileType.TIMER) -> profileAccent(displayProfile, notification)
+            else -> null
+        }
+
+        stateReserveW = reserve
+        val edgeAlign = when (prefs.placement) {
+            IslandPrefs.PLACEMENT_EDGE_LEFT -> -1
+            IslandPrefs.PLACEMENT_EDGE_RIGHT -> 1
+            else -> 0
+        }
+
+        configureContent(mode, displayProfile, dual, lowBattery)
+        applyDecor(mode, displayProfile, profile, spec, dual, targetCat, lowBattery, expanded)
 
         if (!visible) {
-            // 화면에 새로 나타날 때: 카메라 구멍 속 점에서 밀려 나오듯 시작합니다.
             currentCat = targetCat
-            currentExpanded = toExpanded
-            startEmergeFromHidden(targetCat, targetW, targetH, targetRadius, strokeAccent)
+            currentExpanded = expanded
+            startEmergeFromHidden(targetCat, targetW, targetH, targetRadius, strokeAccent, reserve)
             updateTicker()
             return
         }
 
         if (targetCat == currentCat) {
-            // 같은 종류끼리(컴팩트↔컴팩트, 카드↔카드)는 즉시 갱신
-            sizeAnimator?.cancel()
-            sizeAnimator = null
-            emergeAnimator?.cancel()
-            emergeAnimator = null
-            hideAnimator?.cancel()
-            hideAnimator = null
+            sizeAnimator?.cancel(); sizeAnimator = null
+            emergeAnimator?.cancel(); emergeAnimator = null
+            hideAnimator?.cancel(); hideAnimator = null
             showCategoryNow(targetCat)
             resetContentTransforms()
-            setWindowRest(targetW, targetH)
-            updateMorph(targetW, targetH, targetRadius, 0f, Float.NaN, strokeAccent, alpha = 1f)
-            currentExpanded = toExpanded
+            setWindowRest(targetW + reserve, targetH)
+            updateMorph(targetW, targetH, targetRadius, 0f, frameCx(targetW, reserve), strokeAccent, alpha = 1f)
+            currentExpanded = expanded
             updateTicker()
             return
         }
 
-        // 컴팩트 ↔ 펼침, 또는 미디어 카드 ↔ 알림 카드: 모프 + 교차 페이드
         val fromCat = currentCat
-        sizeAnimator?.cancel()
-        sizeAnimator = null
-        emergeAnimator?.cancel()
-        emergeAnimator = null
-        hideAnimator?.cancel()
-        hideAnimator = null
+        sizeAnimator?.cancel(); sizeAnimator = null
+        emergeAnimator?.cancel(); emergeAnimator = null
+        hideAnimator?.cancel(); hideAnimator = null
         currentCat = targetCat
-        currentExpanded = toExpanded
-        animateMorphTo(fromCat, targetCat, targetW, targetH, targetRadius, strokeAccent)
+        currentExpanded = expanded
+        animateMorphTo(fromCat, targetCat, targetW, targetH, targetRadius, strokeAccent, reserve)
         updateTicker()
     }
 
-    /**
-     * v1.2.0: 자식 내용 뷰들을 각자의 "최종 목표 크기" 로 한 번만 고정합니다.
-     * 애니메이션 중에는 크기를 바꾸지 않으므로 measure/layout 이 반복되지 않습니다.
-     */
-    private fun syncContentSizes() {
-        val pillW = max(1, dp(prefs.pillWidthDp))
-        val pillH = max(1, dp(prefs.pillHeightDp))
-        val expW = max(1, expandedWidthPx().toInt())
-        val mediaH = max(1, dpF(MEDIA_CARD_HEIGHT_DP).toInt())
-        val notifH = max(1, dpF(NOTIF_CARD_HEIGHT_DP).toInt())
-        applyContentSize(compactContent, pillW, pillH)
-        applyContentSize(mediaExpanded, expW, mediaH)
-        applyContentSize(notifExpanded, expW, notifH)
+    // ----------------------------------------------------------- shapes/decor
+
+    private fun profileAccent(profile: IslandProfileType, n: NotifInfo?): Int = when (profile) {
+        IslandProfileType.MESSAGING -> n?.accentColor ?: IslandColors.DEFAULT
+        IslandProfileType.AI_APP -> n?.accentColor ?: IslandColors.PICKLE
+        else -> IslandMorphProfiles.spec(profile).accent
     }
 
-    private fun applyContentSize(view: View?, w: Int, h: Int) {
+    private fun applyDecor(
+        mode: Mode,
+        displayProfile: IslandProfileType,
+        resolvedProfile: IslandProfileType,
+        spec: IslandMorphSpec,
+        dual: Boolean,
+        targetCat: Cat,
+        lowBattery: Boolean,
+        expanded: Boolean
+    ) {
+        val mv = morphView ?: return
+        val accent = profileAccent(displayProfile, notification)
+        var glowAlpha = 0f
+        var glowPulse = false
+        var ringProgress = -1f
+        var ringColor = accent
+        var showCheck = false
+
+        when (resolvedProfile) {
+            IslandProfileType.AI_APP -> {
+                glowAlpha = 0.55f
+                glowPulse = true
+                if (!expanded) ringProgress = 1f
+            }
+            IslandProfileType.MESSAGING -> {
+                if (mode == Mode.NOTIF_EXPANDED) glowAlpha = 0.38f
+            }
+            IslandProfileType.NAVIGATION -> {
+                glowAlpha = if (mode == Mode.NOTIF_EXPANDED) 0.30f else 0.22f
+            }
+            IslandProfileType.CALL -> {
+                glowAlpha = 0.42f
+                glowPulse = true
+            }
+            IslandProfileType.TRANSFER -> {
+                if (transferDone) {
+                    showCheck = true
+                    glowAlpha = 0.5f
+                    glowPulse = true
+                    ringProgress = 1f
+                    ringColor = IslandMorphProfiles.spec(IslandProfileType.SYSTEM_EVENT).accent
+                } else {
+                    ringProgress = ((notification?.progress ?: 0).coerceIn(0, 100)) / 100f
+                    ringColor = spec.accent
+                    glowAlpha = 0.30f
+                }
+            }
+            IslandProfileType.TIMER -> {
+                if (!dual) {
+                    val p = notification?.progress ?: -1
+                    ringProgress = if (p >= 0) p.coerceIn(0, 100) / 100f else 1f
+                    glowAlpha = 0.36f
+                    glowPulse = true
+                    ringColor = spec.accent
+                }
+            }
+            IslandProfileType.BATTERY -> {
+                if (lowBattery) {
+                    ringProgress = (lowBatteryLevel ?: 0).coerceIn(0, 100) / 100f
+                    ringColor = 0xFFFF453A.toInt()
+                    glowAlpha = 0.34f
+                } else {
+                    ringProgress = (chargingLevel ?: 0).coerceIn(0, 100) / 100f
+                    ringColor = spec.accent
+                    glowAlpha = 0.40f
+                }
+            }
+            IslandProfileType.SYSTEM_EVENT -> {
+                showCheck = targetCat == Cat.COMPACT || targetCat == Cat.VCOMPACT
+                glowAlpha = 0.38f
+                glowPulse = true
+                if (targetCat == Cat.COMPACT || targetCat == Cat.VCOMPACT) ringProgress = -1f
+            }
+            IslandProfileType.BLUETOOTH -> {
+                glowAlpha = 0.42f
+                glowPulse = true
+            }
+            IslandProfileType.RINGER_MODE -> glowAlpha = 0.22f
+            IslandProfileType.ALARM_CALENDAR -> glowAlpha = 0.24f
+            IslandProfileType.POWER_SAVE -> glowAlpha = 0.28f
+            IslandProfileType.MUSIC -> {
+                glowAlpha = 0f
+            }
+            else -> {}
+        }
+        if (targetCat == Cat.VCOMPACT && !showCheck) {
+            // 세로 슬림 바에서는 글로우를 약하게만
+            glowAlpha *= 0.7f
+        }
+
+        mv.setDecor(
+            glowColor = if (resolvedProfile == IslandProfileType.TRANSFER && transferDone) {
+                IslandMorphProfiles.spec(IslandProfileType.SYSTEM_EVENT).accent
+            } else accent,
+            glowAlpha = glowAlpha,
+            glowPulse = glowPulse,
+            ringProgress = ringProgress,
+            ringColor = ringColor,
+            ringStrokeDp = if (targetCat == Cat.VCOMPACT) 2f else 3f,
+            checkVisible = showCheck,
+            checkColor = IslandMorphProfiles.spec(IslandProfileType.SYSTEM_EVENT).accent
+        )
+
+        // 분리 원형 보조 버블 (타이머 + 미디어 동시 활동)
+        // (모프 애니메이션이 끝나고 같은 상태로 자리 잡았을 때만 그림 — 애니메이션 종료 후 applyMode 재호출)
+        if (dual && targetCat == Cat.COMPACT && currentCat == Cat.COMPACT) {
+            val pw = dpF(prefs.effectivePillWidthDp.toFloat())
+            val ph = dpF(prefs.pillHeightDp.toFloat())
+            val gap = dpF(DUAL_BUBBLE_GAP_DP)
+            val bd = dpF(DUAL_BUBBLE_D_DP)
+            val tp = notification?.progress ?: -1
+            mv.setBubble(
+                true,
+                pw + gap + bd / 2f,
+                ph / 2f,
+                bd,
+                IslandMorphProfiles.spec(IslandProfileType.TIMER).accent,
+                if (tp >= 0) tp.coerceIn(0, 100) / 100f else -1f
+            )
+        } else {
+            mv.setBubble(false, 0f, 0f, 0f, 0, -1f)
+        }
+    }
+
+    /**
+     * 자식 내용 뷰들을 각자의 "최종 목표 크기" 로 한 번만 고정합니다.
+     * 애니메이션 중에는 크기를 바꾸지 않으므로 measure/layout 이 반복되지 않습니다.
+     */
+    private fun applyContentSizes(
+        mode: Mode,
+        notifProfile: IslandProfileType,
+        notifSpec: IslandMorphSpec,
+        displayProfile: IslandProfileType
+    ) {
+        val pillW = max(1, dp(prefs.effectivePillWidthDp))
+        val pillH = max(1, dp(prefs.pillHeightDp))
+        val barW = max(1, dpF(EDGE_BAR_W_DP).toInt())
+        val barH = max(1, edgeBarHeightPx().toInt())
+        val mediaW = max(1, expandedWidthPx(IslandProfileType.MUSIC).toInt())
+        val mediaH = max(1, dpF(MEDIA_CARD_HEIGHT_DP).toInt())
+        val notifW = max(1, expandedWidthPx(notifProfile).toInt())
+        val notifH = max(1, dpF(notifSpec.expandedHeightDp).toInt())
+        val align = edgeAlignForContent()
+        applyContentSize(compactContent, pillW, pillH, 0)
+        applyContentSize(verticalCompact, barW, barH, 0)
+        applyContentSize(mediaExpanded, mediaW, mediaH, align)
+        applyContentSize(notifExpanded, notifW, notifH, align)
+    }
+
+    private fun edgeAlignForContent(): Int = when (prefs.placement) {
+        IslandPrefs.PLACEMENT_EDGE_LEFT -> -1
+        IslandPrefs.PLACEMENT_EDGE_RIGHT -> 1
+        else -> 0
+    }
+
+    /** 세로 엣지 패널 높이(px). 너무 작아지면 내용이 넘치므로 최소 88dp. */
+    private fun edgeBarHeightPx(): Float {
+        val scale = prefs.pillScalePct / 100f
+        return max(dpF(88f), dpF(EDGE_BAR_H_DP * scale))
+    }
+
+    private fun applyContentSize(view: View?, w: Int, h: Int, align: Int = 0) {
         if (view == null) return
         val lp = view.layoutParams as? FrameLayout.LayoutParams ?: return
-        val gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        val gravity = Gravity.TOP or when (align) {
+            -1 -> Gravity.START
+            1 -> Gravity.END
+            else -> Gravity.CENTER_HORIZONTAL
+        }
         if (lp.width == w && lp.height == h && lp.gravity == gravity) return
         lp.width = w
         lp.height = h
@@ -600,20 +1150,35 @@ class DynamicIslandService : Service() {
     }
 
     /**
-     * 카메라 펀치홀(렌즈)의 원을 오버레이 로컬 좌표로 계산합니다.
-     * Android 13+ 에서 DisplayCutout 정보를 읽을 수 있으면 그 사각형의 중심·크기를 쓰고,
-     * 없으면(에뮬레이터·회전 등) 알약 중앙 + 24dp 지름으로 안전하게 대체합니다.
+     * v1.3.0: 현재 앵커(카메라 펀치홀 / 자유 배치 현재 위치 / 엣지 가장자리 중심)의
+     * view-local 원을 계산합니다. 숨김·등장 애니메이션이 이 원으로 수축/팽창합니다.
      */
-    private fun computeCameraCircle(): CameraCircle {
+    private fun anchorCircleLocal(): CameraCircle {
         val root = rootView
         val ww = windowWidth()
         val wh = windowHeight()
-        val pillH = dpF(prefs.pillHeightDp.toFloat())
-        val pillW = dpF(prefs.pillWidthDp.toFloat())
-        val fallbackDot = dpF(DOT_SIZE_DP).coerceAtMost(minOf(pillH, pillW)).coerceAtLeast(dpF(8f))
-        val fallbackCx = (ww / 2f).coerceIn(fallbackDot / 2f, max(fallbackDot / 2f, ww - fallbackDot / 2f))
-        val fallbackCy = (pillH / 2f).coerceIn(fallbackDot / 2f, max(fallbackDot / 2f, wh - fallbackDot / 2f))
+        val compactW = if (prefs.isVerticalOrientation) dpF(EDGE_BAR_W_DP) else dpF(prefs.effectivePillWidthDp.toFloat())
+        val compactH = if (prefs.isVerticalOrientation) edgeBarHeightPx() else dpF(prefs.pillHeightDp.toFloat())
+        val fallbackDot = dpF(DOT_SIZE_DP).coerceAtMost(minOf(compactW, compactH)).coerceAtLeast(dpF(8f))
 
+        when (prefs.placement) {
+            IslandPrefs.PLACEMENT_EDGE_LEFT -> {
+                val cx = min(compactW / 2f, ww - fallbackDot / 2f).coerceAtLeast(fallbackDot / 2f)
+                return CameraCircle(cx, wh / 2f, fallbackDot)
+            }
+            IslandPrefs.PLACEMENT_EDGE_RIGHT -> {
+                val cx = (ww - compactW / 2f).coerceIn(fallbackDot / 2f, max(fallbackDot / 2f, ww - fallbackDot / 2f))
+                return CameraCircle(cx, wh / 2f, fallbackDot)
+            }
+            IslandPrefs.PLACEMENT_FREE -> {
+                val cx = if (stateReserveW > 0.5f) ((ww - stateReserveW) / 2f).coerceAtLeast(fallbackDot / 2f) else ww / 2f
+                return CameraCircle(cx, wh / 2f, fallbackDot)
+            }
+        }
+
+        // 카메라(상단 펀치홀) 모드: DisplayCutout 정보를 읽어 실제 렌즈 원을 계산
+        val fallbackCx = (ww / 2f).coerceIn(fallbackDot / 2f, max(fallbackDot / 2f, ww - fallbackDot / 2f))
+        val fallbackCy = min(compactH / 2f, wh / 2f).coerceIn(fallbackDot / 2f, max(fallbackDot / 2f, wh - fallbackDot / 2f))
         try {
             val metrics = windowManager.currentWindowMetrics
             val rects = metrics.windowInsets.displayCutout?.boundingRects
@@ -638,27 +1203,32 @@ class DynamicIslandService : Service() {
                 }
             }
         } catch (_: Exception) {
-            // DisplayCutout 을 읽을 수 없으면 기본값 사용
         }
         return CameraCircle(fallbackCx, fallbackCy, fallbackDot)
     }
 
-    /** 숨어 있던 상태에서 카메라 구멍 크기의 점이 목표 알약/카드로 피어나는 애니메이션 */
+    /** 현재 모프 알약의 view-local 중심 X. NaN 이면 뷰 가로 중앙. */
+    private fun frameCx(pillW: Float, reserve: Float): Float = when {
+        prefs.placement == IslandPrefs.PLACEMENT_EDGE_LEFT -> pillW / 2f
+        prefs.placement == IslandPrefs.PLACEMENT_EDGE_RIGHT -> windowWidth() - pillW / 2f
+        reserve > 0.5f -> ((windowWidth() - reserve) / 2f).coerceAtLeast(pillW / 2f)
+        else -> Float.NaN
+    }
+
+    /** 숨어 있던 상태에서 현재 앵커의 점이 목표 알약/카드로 피어나는 애니메이션 */
     private fun startEmergeFromHidden(
         targetCat: Cat,
         toW: Float,
         toH: Float,
         toRadius: Float,
-        stroke: Int?
+        stroke: Int?,
+        reserve: Float
     ) {
         val root = rootView ?: return
         val mv = morphView ?: return
-        hideAnimator?.cancel()
-        hideAnimator = null
-        emergeAnimator?.cancel()
-        emergeAnimator = null
-        sizeAnimator?.cancel()
-        sizeAnimator = null
+        hideAnimator?.cancel(); hideAnimator = null
+        emergeAnimator?.cancel(); emergeAnimator = null
+        sizeAnimator?.cancel(); sizeAnimator = null
 
         visible = true
         root.visibility = View.VISIBLE
@@ -671,14 +1241,14 @@ class DynamicIslandService : Service() {
         targetView.scaleX = 0.88f
         targetView.scaleY = 0.88f
 
-        // 창은 1x1 이었으므로 전환을 감당할 "박스"로 딱 한 번만 키웁니다.
-        setWindowBox(toW, toH, toW, toH)
-        val cam = computeCameraCircle()
-        val maxDot = max(1f, minOf(windowWidth(), windowHeight(), dpF(prefs.pillHeightDp.toFloat())))
-        val dot = cam.diameter.coerceIn(dpF(8f), maxDot)
-        val startTop = (cam.cy - dot / 2f).coerceIn(0f, max(0f, windowHeight() - dot))
-        val startCx = cam.cx.coerceIn(dot / 2f, max(dot / 2f, windowWidth() - dot / 2f))
-        val targetCx = windowWidth() / 2f
+        setWindowBox(toW, toH, toW, toH, reserve)
+        val anchor = anchorCircleLocal()
+        val maxDot = max(1f, minOf(windowWidth(), windowHeight(), dpF(prefs.pillHeightDp.toFloat()).coerceAtLeast(dpF(16f))))
+        val dot = anchor.diameter.coerceIn(dpF(8f), maxDot)
+        val startTop = (anchor.cy - dot / 2f).coerceIn(0f, max(0f, windowHeight() - dot))
+        val startCx = anchor.cx.coerceIn(dot / 2f, max(dot / 2f, windowWidth() - dot / 2f))
+        val endCxRaw = frameCx(toW, reserve)
+        val targetCx = if (endCxRaw.isNaN()) windowWidth() / 2f else endCxRaw
 
         updateMorph(dot, dot, dot / 2f, startTop, startCx, stroke, alpha = 1f)
 
@@ -695,7 +1265,6 @@ class DynamicIslandService : Service() {
             val cx = lerpF(startCx, targetCx, t)
             updateMorph(w, h, r, top, cx, stroke, alpha = 1f)
 
-            // 내용은 0.28~0.95 구간에서 살짝 커지며(0.88→1.0) 나타납니다.
             val fade = ((f - 0.28f) / (0.95f - 0.28f)).coerceIn(0f, 1f)
             val sc = lerpF(0.88f, 1f, fade)
             targetView.alpha = fade
@@ -714,9 +1283,8 @@ class DynamicIslandService : Service() {
                 targetView.alpha = 1f
                 targetView.scaleX = 1f
                 targetView.scaleY = 1f
-                // 끝난 뒤 정확한 최종 크기로 한 번만 줄여 아래 앱 터치가 통과되게 합니다.
-                setWindowRest(toW, toH)
-                updateMorph(toW, toH, toRadius, 0f, Float.NaN, stroke, alpha = 1f)
+                // 자리 잡은 뒤 applyMode 로 정확한 최종 크기·위치·장식(보조 버블 포함)을 한 번만 맞춤
+                applyMode()
             }
         })
         emergeAnimator = anim
@@ -724,7 +1292,7 @@ class DynamicIslandService : Service() {
     }
 
     /**
-     * 컴팩트 ↔ 펼침, 또는 카드 ↔ 카드 전환.
+     * 컴팩트 ↔ 펼침, 또는 카드 ↔ 카드, 가로 ↔ 세로 전환.
      * 창은 시작할 때 박스로 한 번만 키우고, 매 프레임은 IslandMorphLayout.setMorph() 로만
      * 크기·라운드를 바꿉니다. (requestLayout / updateViewLayout 0회)
      */
@@ -734,25 +1302,26 @@ class DynamicIslandService : Service() {
         toW: Float,
         toH: Float,
         toRadius: Float,
-        stroke: Int?
+        stroke: Int?,
+        reserve: Float
     ) {
         val fromW = max(1f, currentW)
         val fromH = max(1f, currentH)
         val fromRadius = if (currentRadius > 0f) {
             currentRadius
-        } else if (fromCat == Cat.COMPACT) {
+        } else if (fromCat == Cat.COMPACT || fromCat == Cat.VCOMPACT) {
             fromH / 2f
         } else {
             dpF(EXPANDED_RADIUS_DP)
         }
-        val fromExpanded = fromCat != Cat.COMPACT
-        val toExpanded = toCat != Cat.COMPACT
+        val fromExpanded = fromCat == Cat.MEDIA || fromCat == Cat.NOTIF
+        val toExpanded = toCat == Cat.MEDIA || toCat == Cat.NOTIF
         val fromView = viewFor(fromCat)
         val toView = viewFor(toCat)
 
-        // 1) 전환을 감당할 박스로 딱 한 번만 창 크기를 바꿉니다.
-        setWindowBox(fromW, fromH, toW, toH)
-        val boxCx = windowWidth() / 2f
+        setWindowBox(fromW, fromH, toW, toH, reserve)
+        val toProfile = currentProfile
+        val spec = IslandMorphProfiles.spec(toProfile, lowBatteryLevel != null)
 
         prepareTransition(fromCat, toCat)
         fromView?.let {
@@ -766,13 +1335,17 @@ class DynamicIslandService : Service() {
             it.scaleY = 0.94f
         }
 
-        updateMorph(fromW, fromH, fromRadius, 0f, boxCx, stroke, alpha = 1f)
+        updateMorph(fromW, fromH, fromRadius, 0f, frameCx(fromW, reserve), stroke, alpha = 1f)
 
         val expanding = toExpanded && !fromExpanded
         val anim = ValueAnimator.ofFloat(0f, 1f)
-        anim.duration = if (expanding) EXPAND_DURATION_MS else COLLAPSE_DURATION_MS
+        anim.duration = if (expanding) {
+            spec.expandDurationMs
+        } else {
+            if (toExpanded) spec.expandDurationMs else spec.collapseDurationMs
+        }
         anim.interpolator = if (expanding) {
-            OvershootInterpolator(EXPAND_OVERSHOOT_TENSION)
+            OvershootInterpolator(spec.overshoot)
         } else {
             PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
         }
@@ -782,10 +1355,8 @@ class DynamicIslandService : Service() {
             val w = lerpF(fromW, toW, t)
             val h = lerpF(fromH, toH, t)
             val r = lerpF(fromRadius, toRadius, t.coerceIn(0f, 1f))
-            updateMorph(w, h, r, 0f, boxCx, stroke, alpha = 1f)
+            updateMorph(w, h, r, 0f, frameCx(w, reserve), stroke, alpha = 1f)
 
-            // 나가는 내용은 0~35%에서 사라지며 살짝 작아지고(1.0→0.94),
-            // 들어오는 내용은 35~100%에서 나타나며 살짝 커집니다(0.94→1.0).
             val fromA = (1f - f / 0.35f).coerceIn(0f, 1f)
             fromView?.alpha = fromA
             val fromScale = lerpF(0.94f, 1f, fromA)
@@ -809,9 +1380,8 @@ class DynamicIslandService : Service() {
                 if (cancelled) return
                 resetContentTransforms()
                 finalizeTransition(toCat)
-                // 3) 애니메이션이 끝나면 창을 정확한 최종 크기로 한 번만 줄입니다.
-                setWindowRest(toW, toH)
-                updateMorph(toW, toH, toRadius, 0f, Float.NaN, stroke, alpha = 1f)
+                // 자리 잡은 뒤 applyMode 로 정확한 최종 크기·위치·장식(보조 버블 포함)을 한 번만 맞춤
+                applyMode()
             }
         })
         sizeAnimator = anim
@@ -827,9 +1397,7 @@ class DynamicIslandService : Service() {
     }
 
     /**
-     * 카메라 구멍 속으로 빨려 들어가는 숨김 애니메이션.
-     * 검은 알약이 실제 원형 렌즈(지름 dot)로 수축해 카메라 구멍 중심으로 이동하고,
-     * 마지막 20%에서만 사라져 실제 카메라 구멍에 삼켜진 것처럼 보입니다.
+     * v1.3.0: 현재 앵커(카메라 렌즈 / 자유 배치 위치 / 엣지)의 작은 원으로 빨려 들어가는 숨김.
      */
     private fun hideOverlay(immediate: Boolean = false) {
         val v = rootView ?: return
@@ -843,18 +1411,16 @@ class DynamicIslandService : Service() {
             return
         }
         visible = false
-        sizeAnimator?.cancel()
-        sizeAnimator = null
-        emergeAnimator?.cancel()
-        emergeAnimator = null
-        hideAnimator?.cancel()
-        hideAnimator = null
+        sizeAnimator?.cancel(); sizeAnimator = null
+        emergeAnimator?.cancel(); emergeAnimator = null
+        hideAnimator?.cancel(); hideAnimator = null
         v.animate().cancel()
+        mv.setBubble(false, 0f, 0f, 0f, 0, -1f)
 
         if (immediate) {
-            // v1.1.1: 화면 녹화가 막 시작된 경우에는 녹화 화면에 찍히지 않도록 애니메이션 없이 바로 숨깁니다.
             mv.alpha = 1f
             resetContentTransforms()
+            mv.setDecor(0, 0f, false, -1f, Color.WHITE, 3f, false, 0xFF30D158.toInt())
             v.visibility = View.INVISIBLE
             v.alpha = 0f
             currentCat = Cat.NONE
@@ -870,13 +1436,12 @@ class DynamicIslandService : Service() {
         val fromCx = if (currentCenterX > 0f) currentCenterX else windowWidth() / 2f
         val hideStroke = currentStroke
 
-        val cam = computeCameraCircle()
+        val anchor = anchorCircleLocal()
         val maxDot = max(1f, minOf(fromW, fromH, windowWidth(), windowHeight()))
-        val dot = cam.diameter.coerceIn(dpF(8f), maxDot)
-        val targetTop = (cam.cy - dot / 2f).coerceIn(0f, max(0f, windowHeight() - dot))
-        val targetCx = cam.cx.coerceIn(dot / 2f, max(dot / 2f, windowWidth() - dot / 2f))
+        val dot = anchor.diameter.coerceIn(dpF(8f), maxDot)
+        val targetTop = (anchor.cy - dot / 2f).coerceIn(0f, max(0f, windowHeight() - dot))
+        val targetCx = anchor.cx.coerceIn(dot / 2f, max(dot / 2f, windowWidth() - dot / 2f))
 
-        // 화면에 보이는 내용(전환 중이면 두 개일 수 있음)의 현재 alpha/scale 을 보관
         val contents = categoryViews().filter { it.second.visibility == View.VISIBLE }.map { it.second }
         val startAlpha = FloatArray(contents.size) { contents[it].alpha }
         val startScale = FloatArray(contents.size) { contents[it].scaleX }
@@ -895,7 +1460,6 @@ class DynamicIslandService : Service() {
             val pillAlpha = if (f < 0.80f) 1f else (1f - ((f - 0.80f) / 0.20f)).coerceIn(0f, 1f)
             updateMorph(w, h, r, top, cx, hideStroke, alpha = pillAlpha)
 
-            // 내용은 0~30% 구간에서 안쪽으로 살짝 오므라들며 먼저 사라집니다.
             val k = (1f - (f / 0.30f)).coerceIn(0f, 1f)
             for (i in contents.indices) {
                 val cv = contents[i]
@@ -917,11 +1481,11 @@ class DynamicIslandService : Service() {
                 if (!visible) {
                     mv.alpha = 1f
                     resetContentTransforms()
+                    mv.setDecor(0, 0f, false, -1f, Color.WHITE, 3f, false, 0xFF30D158.toInt())
                     v.visibility = View.INVISIBLE
                     v.alpha = 0f
                     currentCat = Cat.NONE
                     currentExpanded = false
-                    // 숨는 동안 창은 그대로 두었다가, 다 끝난 지금 한 번만 1x1 로 줄입니다.
                     shrinkWindowToPoint(v)
                 }
             }
@@ -930,7 +1494,6 @@ class DynamicIslandService : Service() {
         anim.start()
     }
 
-    /** 숨김이 끝난 뒤 창을 1x1 px 로 한 번만 줄여 아래 앱 터치를 막지 않게 합니다. */
     private fun shrinkWindowToPoint(v: View) {
         val wlp = v.layoutParams as? WindowManager.LayoutParams ?: return
         if (wlp.width == 1 && wlp.height == 1 && wlp.x == 0 && wlp.y == 0) return
@@ -945,8 +1508,9 @@ class DynamicIslandService : Service() {
     }
 
     private fun categoryViews(): List<Pair<Cat, View>> {
-        val list = ArrayList<Pair<Cat, View>>(3)
+        val list = ArrayList<Pair<Cat, View>>(4)
         compactContent?.let { list.add(Cat.COMPACT to it) }
+        verticalCompact?.let { list.add(Cat.VCOMPACT to it) }
         mediaExpanded?.let { list.add(Cat.MEDIA to it) }
         notifExpanded?.let { list.add(Cat.NOTIF to it) }
         return list
@@ -954,6 +1518,7 @@ class DynamicIslandService : Service() {
 
     private fun viewFor(cat: Cat): View? = when (cat) {
         Cat.COMPACT -> compactContent
+        Cat.VCOMPACT -> verticalCompact
         Cat.MEDIA -> mediaExpanded
         Cat.NOTIF -> notifExpanded
         Cat.NONE -> null
@@ -999,7 +1564,6 @@ class DynamicIslandService : Service() {
         showCategoryNow(toCat)
     }
 
-    /** 현재 창 LP 너비(px). 레이아웃 패스 전에도 박스 크기를 알 수 있습니다. */
     private fun windowWidth(): Float {
         val root = rootView
         val lp = root?.layoutParams as? WindowManager.LayoutParams
@@ -1014,15 +1578,43 @@ class DynamicIslandService : Service() {
         return max(1, h).toFloat()
     }
 
+    /** v1.3.0: 배치 모드(카메라/자유/좌우 엣지)에 따라 창의 x, y 를 계산합니다. */
+    private fun computeWindowXy(w: Int, h: Int): Pair<Int, Int> {
+        val sw = screenWidthPx()
+        val sh = screenHeightPx()
+        var x: Int
+        var y: Int
+        when (prefs.placement) {
+            IslandPrefs.PLACEMENT_EDGE_LEFT -> {
+                x = 0
+                y = (prefs.posYRatio * sh).toInt() - h / 2
+            }
+            IslandPrefs.PLACEMENT_EDGE_RIGHT -> {
+                x = sw - w
+                y = (prefs.posYRatio * sh).toInt() - h / 2
+            }
+            IslandPrefs.PLACEMENT_FREE -> {
+                x = (prefs.posXRatio * sw).toInt() - w / 2
+                y = (prefs.posYRatio * sh).toInt() - h / 2
+            }
+            else -> { // CAMERA
+                val cx = sw / 2f + dpF(prefs.offsetXDp.toFloat())
+                x = (cx - w / 2f).toInt()
+                y = dp(prefs.offsetYDp)
+            }
+        }
+        x = x.coerceIn(0, max(0, sw - w))
+        y = y.coerceIn(0, max(0, sh - h))
+        return Pair(x, y)
+    }
+
     /** 창(rootView) 크기·위치를 한 번만 갱신합니다. (애니메이션 프레임에서는 호출하지 않습니다) */
     private fun setWindowLayout(widthPx: Int, heightPx: Int) {
         val root = rootView ?: return
         val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
         val newW = max(1, widthPx)
         val newH = max(1, heightPx)
-        val centerX = screenWidthPx() / 2f + dpF(prefs.offsetXDp.toFloat())
-        val newX = (centerX - newW / 2f).toInt()
-        val newY = dp(prefs.offsetYDp)
+        val (newX, newY) = computeWindowXy(newW, newH)
         if (lp.width == newW && lp.height == newH && lp.x == newX && lp.y == newY) return
         lp.width = newW
         lp.height = newH
@@ -1034,18 +1626,20 @@ class DynamicIslandService : Service() {
         }
     }
 
-    /** 평상시(대기) 창을 알약/카드의 정확한 최종 크기로 맞춥니다. */
-    private fun setWindowRest(w: Float, h: Float) {
-        setWindowLayout(max(1, w.toInt()), max(1, h.toInt()))
+    private fun setWindowRest(windowW: Float, h: Float) {
+        setWindowLayout(max(1, kotlin.math.ceil(windowW.toDouble()).toInt()), max(1, kotlin.math.ceil(h.toDouble()).toInt()))
     }
 
-    /** 전환 중에만 쓰는 여유 있는 "박스" 창 크기 (오버슈트/여유분 포함). */
-    private fun setWindowBox(fromW: Float, fromH: Float, toW: Float, toH: Float) {
-        val maxW = max(fromW, toW)
+    private fun setWindowBox(fromW: Float, fromH: Float, toW: Float, toH: Float, reserve: Float = 0f) {
+        val maxW = max(fromW, toW) + reserve
         val maxH = max(fromH, toH)
         val margin = dpF(BOX_MARGIN_DP).toInt()
-        val boxW = (maxW * BOX_MARGIN_FACTOR).toInt() + margin
-        val boxH = (maxH * BOX_MARGIN_FACTOR).toInt() + margin
+        var boxW = (maxW * BOX_MARGIN_FACTOR).toInt() + margin
+        var boxH = (maxH * BOX_MARGIN_FACTOR).toInt() + margin
+        if (prefs.placement == IslandPrefs.PLACEMENT_EDGE_LEFT || prefs.placement == IslandPrefs.PLACEMENT_EDGE_RIGHT) {
+            boxW = min(boxW, screenWidthPx())
+            boxH = min(boxH, screenHeightPx())
+        }
         setWindowLayout(boxW, boxH)
     }
 
@@ -1057,34 +1651,326 @@ class DynamicIslandService : Service() {
         }
     }
 
-    private fun expandedWidthPx(): Float {
+    private fun screenHeightPx(): Int {
+        return try {
+            windowManager.currentWindowMetrics.bounds.height()
+        } catch (_: Exception) {
+            resources.displayMetrics.heightPixels
+        }
+    }
+
+    private fun expandedWidthPx(profile: IslandProfileType = IslandProfileType.MESSAGING): Float {
         val sw = screenWidthPx().toFloat()
-        return min(sw - dpF(EXPANDED_SIDE_MARGIN_DP * 2f), dpF(EXPANDED_MAX_WIDTH_DP))
-            .coerceAtLeast(dpF(prefs.pillWidthDp.toFloat()))
+        val isEdge = prefs.placement == IslandPrefs.PLACEMENT_EDGE_LEFT || prefs.placement == IslandPrefs.PLACEMENT_EDGE_RIGHT
+        if (isEdge) {
+            return min(sw - dpF(16f), dpF(EDGE_EXPANDED_MAX_W_DP)).coerceAtLeast(dpF(160f))
+        }
+        val maxW = if (profile == IslandProfileType.NAVIGATION) 380f else EXPANDED_MAX_WIDTH_DP
+        val base = if (profile == IslandProfileType.MUSIC) {
+            dpF(prefs.effectivePillWidthDp.toFloat())
+        } else {
+            dpF(prefs.effectivePillWidthDp.toFloat())
+        }
+        return min(sw - dpF(EXPANDED_SIDE_MARGIN_DP * 2f), dpF(maxW)).coerceAtLeast(base)
     }
 
     private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
     private data class CameraCircle(val cx: Float, val cy: Float, val diameter: Float)
 
+    // --------------------------------------------------------------- drag
+
+    private fun moveWindowByCenter(rawX: Float, rawY: Float) {
+        val root = rootView ?: return
+        val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
+        val sw = screenWidthPx()
+        val sh = screenHeightPx()
+        val w = lp.width
+        val h = lp.height
+        val newX = (rawX - w / 2f).toInt().coerceIn(0, max(0, sw - w))
+        val newY = (rawY - h / 2f).toInt().coerceIn(0, max(0, sh - h))
+        if (lp.x == newX && lp.y == newY) return
+        lp.x = newX
+        lp.y = newY
+        try {
+            windowManager.updateViewLayout(root, lp)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun finishDrag() {
+        val root = rootView ?: return
+        val lp = root.layoutParams as? WindowManager.LayoutParams ?: return
+        val sw = screenWidthPx().toFloat()
+        val sh = screenHeightPx().toFloat()
+        if (sw <= 0f || sh <= 0f) return
+        val centerX = lp.x + lp.width / 2f
+        val centerY = lp.y + lp.height / 2f
+        val xRatio = (centerX / sw).coerceIn(0f, 1f)
+        val yRatio = (centerY / sh).coerceIn(0f, 1f)
+        val threshold = 0.07f
+        val snapLeft = prefs.snapToEdge && xRatio <= threshold
+        val snapRight = prefs.snapToEdge && xRatio >= 1f - threshold
+        val newPlacement = when {
+            snapLeft -> IslandPrefs.PLACEMENT_EDGE_LEFT
+            snapRight -> IslandPrefs.PLACEMENT_EDGE_RIGHT
+            else -> IslandPrefs.PLACEMENT_FREE
+        }
+        prefs.placement = newPlacement
+        prefs.posXRatio = when (newPlacement) {
+            IslandPrefs.PLACEMENT_EDGE_LEFT -> 0f
+            IslandPrefs.PLACEMENT_EDGE_RIGHT -> 1f
+            else -> xRatio
+        }
+        prefs.posYRatio = yRatio
+        applyMode()
+    }
+
     // --------------------------------------------------------------- contents
 
-    private fun configureContent(mode: Mode) {
+    private fun configureContent(
+        mode: Mode,
+        profile: IslandProfileType,
+        dual: Boolean,
+        lowBattery: Boolean
+    ) {
+        configureHorizontalCompact(mode, profile, dual, lowBattery)
+        configureVerticalCompact(mode, profile, dual, lowBattery)
         when (mode) {
-            Mode.IDLE -> configureIdle()
-            Mode.MEDIA_COMPACT, Mode.MEDIA_EXPANDED -> {
-                val info = mediaInfo ?: return
-                configureMediaCompact(info)
-                configureMediaCard(info, isDemo = false)
+            Mode.MEDIA_EXPANDED -> {
+                val info = mediaInfo
+                if (info != null) configureMediaCard(info, isDemo = false)
             }
             Mode.DEMO_EXPANDED -> configureMediaCard(demoInfo(), isDemo = true)
-            Mode.CHARGING -> configureCharging(chargingLevel ?: 0)
-            Mode.NOTIFICATION -> {
-                val n = notification ?: return
-                configureNotification(n)
+            Mode.NOTIF_EXPANDED -> {
+                val n = notification
+                if (n != null) configureNotification(n)
             }
-            Mode.HIDDEN -> {}
+            else -> {}
         }
+    }
+
+    private fun configureHorizontalCompact(
+        mode: Mode,
+        profile: IslandProfileType,
+        dual: Boolean,
+        lowBattery: Boolean
+    ) {
+        compactArt?.visibility = View.GONE
+        compactWave?.visibility = View.GONE
+        compactWave?.setPlaying(false)
+        compactChargingGroup?.visibility = View.GONE
+        compactBolt?.visibility = View.VISIBLE
+        compactLabel?.let { label ->
+            label.visibility = View.INVISIBLE
+            label.text = ""
+            label.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            label.setTextColor(Color.WHITE)
+            label.textSize = 12f
+        }
+        compactPercent?.setTextColor(getColor(R.color.ok))
+        stopBolt()
+        chargingPercentAnimator?.cancel()
+
+        if (mode == Mode.HIDDEN) return
+        if (dual) {
+            mediaInfo?.let { configureMediaCompact(it) }
+            return
+        }
+        when (profile) {
+            IslandProfileType.IDLE -> {}
+            IslandProfileType.MUSIC -> mediaInfo?.let { configureMediaCompact(it) }
+            IslandProfileType.BATTERY -> {
+                if (lowBattery) {
+                    compactLabel?.apply {
+                        visibility = View.VISIBLE
+                        text = getString(R.string.low_battery_label)
+                    }
+                    compactChargingGroup?.visibility = View.VISIBLE
+                    compactBolt?.visibility = View.GONE
+                    compactPercent?.text = "${lowBatteryLevel ?: 0}%"
+                    compactPercent?.setTextColor(0xFFFF453A.toInt())
+                } else {
+                    compactChargingGroup?.visibility = View.VISIBLE
+                    compactBolt?.visibility = View.VISIBLE
+                    val level = chargingLevel ?: 0
+                    if (lastCountedLevel != level || compactPercent?.text.isNullOrEmpty()) {
+                        lastCountedLevel = level
+                        animatePercent(level)
+                    } else if (boltAnimator?.isRunning != true) {
+                        startBoltAnimation()
+                    }
+                }
+            }
+            IslandProfileType.TRANSFER -> {
+                compactLabel?.apply {
+                    visibility = View.VISIBLE
+                    gravity = Gravity.CENTER
+                    textSize = 12f
+                    text = if (transferDone) getString(R.string.transfer_done)
+                    else "${notification?.progress?.coerceIn(0, 100) ?: 0}%"
+                }
+            }
+            IslandProfileType.TIMER -> {
+                val n = notification
+                compactLabel?.apply {
+                    visibility = View.VISIBLE
+                    gravity = Gravity.CENTER
+                    textSize = 10f
+                    text = n?.headline?.takeIf { it.isNotBlank() } ?: getString(R.string.timer_label)
+                }
+            }
+            IslandProfileType.CALL -> {
+                val n = notification
+                setCompactIcon(R.drawable.ic_call, IslandMorphProfiles.spec(IslandProfileType.CALL).accent)
+                compactLabel?.apply {
+                    visibility = View.VISIBLE
+                    textSize = 11f
+                    text = if (notifCollapsed) callLabelText()
+                    else (n?.headline?.ifBlank { getString(R.string.call_incoming_body) } ?: getString(R.string.call_incoming_body))
+                }
+                compactWave?.visibility = View.VISIBLE
+                compactWave?.setPlaying(true, IslandMorphProfiles.spec(IslandProfileType.CALL).accent)
+            }
+            IslandProfileType.NAVIGATION -> {
+                val n = notification
+                setCompactIcon(R.drawable.ic_navigation, IslandMorphProfiles.spec(IslandProfileType.NAVIGATION).accent)
+                compactLabel?.apply {
+                    visibility = View.VISIBLE
+                    text = listOfNotNull(
+                        n?.headline?.takeIf { it.isNotBlank() },
+                        n?.body?.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ").ifBlank { getString(R.string.navigation_label) }
+                }
+            }
+            IslandProfileType.SYSTEM_EVENT -> {
+                // 완료/인증: 체크마크는 IslandMorphLayout 이 그리고, 내용은 비워 둠
+            }
+            IslandProfileType.AI_APP -> {}
+            else -> {
+                val ev = transient
+                val n = notification
+                setCompactIcon(IslandMorphProfiles.iconRes(profile), IslandMorphProfiles.spec(profile).accent)
+                val label = when {
+                    ev != null && ev.profile == profile ->
+                        listOfNotNull(ev.label, ev.sub.takeIf { it.isNotBlank() }).joinToString(" · ")
+                    n != null -> n.headline
+                    else -> ""
+                }
+                compactLabel?.apply {
+                    visibility = View.VISIBLE
+                    text = label
+                }
+            }
+        }
+    }
+
+    private fun configureVerticalCompact(
+        mode: Mode,
+        profile: IslandProfileType,
+        dual: Boolean,
+        lowBattery: Boolean
+    ) {
+        val spec = IslandMorphProfiles.spec(profile, lowBattery)
+        vStatusDot?.visibility = View.VISIBLE
+        vStatusDot?.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(spec.accent)
+        }
+        vArt?.visibility = View.GONE
+        vArt?.clearColorFilter()
+        vWave?.visibility = View.GONE
+        vWave?.setPlaying(false)
+        vBolt?.visibility = View.GONE
+        vPercent?.visibility = View.GONE
+        vPlay?.visibility = View.GONE
+        vPercent?.textSize = 9f
+        if (mode == Mode.HIDDEN) return
+
+        when (profile) {
+            IslandProfileType.IDLE -> {}
+            IslandProfileType.MUSIC -> {
+                val info = mediaInfo ?: demoInfo()
+                setCircularArt(vArt, info.artwork)
+                vArt?.visibility = View.VISIBLE
+                vWave?.visibility = View.VISIBLE
+                vWave?.setPlaying(info.isPlaying, Color.WHITE)
+                vPlay?.visibility = View.VISIBLE
+                vPlay?.setImageResource(if (info.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+            }
+            IslandProfileType.BATTERY -> {
+                val level = if (lowBattery) (lowBatteryLevel ?: 0) else (chargingLevel ?: 0)
+                if (!lowBattery) {
+                    vBolt?.visibility = View.VISIBLE
+                    vBolt?.setColorFilter(spec.accent)
+                }
+                vPercent?.visibility = View.VISIBLE
+                vPercent?.text = "$level%"
+                vPercent?.setTextColor(if (lowBattery) 0xFFFF453A.toInt() else spec.accent)
+            }
+            IslandProfileType.TRANSFER -> {
+                if (transferDone) {
+                    vArt?.visibility = View.VISIBLE
+                    vArt?.clearColorFilter()
+                    vArt?.setImageResource(R.drawable.ic_check)
+                    vArt?.setColorFilter(spec.accent)
+                } else {
+                    vPercent?.visibility = View.VISIBLE
+                    vPercent?.text = "${notification?.progress?.coerceIn(0, 100) ?: 0}%"
+                    vPercent?.setTextColor(spec.accent)
+                }
+            }
+            IslandProfileType.TIMER -> {
+                if (dual) {
+                    val info = mediaInfo
+                    setCircularArt(vArt, info?.artwork)
+                    vArt?.visibility = View.VISIBLE
+                    vWave?.visibility = View.VISIBLE
+                    vWave?.setPlaying(info?.isPlaying == true, Color.WHITE)
+                    vPlay?.visibility = View.VISIBLE
+                    vPlay?.setImageResource(if (info?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play)
+                } else {
+                    vPercent?.visibility = View.VISIBLE
+                    vPercent?.textSize = 8f
+                    vPercent?.text = notification?.body?.takeIf { it.isNotBlank() } ?: getString(R.string.timer_label)
+                    vPercent?.setTextColor(spec.accent)
+                }
+            }
+            IslandProfileType.CALL -> {
+                vArt?.visibility = View.VISIBLE
+                vArt?.setImageResource(R.drawable.ic_call)
+                vArt?.setColorFilter(spec.accent)
+                vWave?.visibility = View.VISIBLE
+                vWave?.setPlaying(true, spec.accent)
+            }
+            IslandProfileType.SYSTEM_EVENT -> {
+                vArt?.visibility = View.VISIBLE
+                vArt?.setImageResource(R.drawable.ic_check)
+                vArt?.setColorFilter(spec.accent)
+            }
+            IslandProfileType.AI_APP -> {}
+            else -> {
+                vArt?.visibility = View.VISIBLE
+                vArt?.setImageResource(IslandMorphProfiles.iconRes(profile))
+                vArt?.setColorFilter(spec.accent)
+            }
+        }
+    }
+
+    private fun setCompactIcon(res: Int, color: Int) {
+        val art = compactArt ?: return
+        art.visibility = View.VISIBLE
+        art.clearColorFilter()
+        art.setImageResource(res)
+        art.setColorFilter(color)
+        art.background = null
+    }
+
+    private fun callLabelText(): String {
+        val elapsed = ((SystemClock.elapsedRealtime() - callStartElapsed) / 1000L).coerceAtLeast(0L)
+        val mm = (elapsed / 60).toString().padStart(2, '0')
+        val ss = (elapsed % 60).toString().padStart(2, '0')
+        return "${getString(R.string.call_active)} $mm:$ss"
     }
 
     private fun configureIdle() {
@@ -1092,6 +1978,7 @@ class DynamicIslandService : Service() {
         compactWave?.visibility = View.GONE
         compactWave?.setPlaying(false)
         compactChargingGroup?.visibility = View.GONE
+        compactLabel?.visibility = View.INVISIBLE
         stopBolt()
         chargingPercentAnimator?.cancel()
     }
@@ -1104,20 +1991,6 @@ class DynamicIslandService : Service() {
         compactWave?.visibility = View.VISIBLE
         setCircularArt(compactArt, info.artwork)
         compactWave?.setPlaying(info.isPlaying, Color.WHITE)
-    }
-
-    private fun configureCharging(level: Int) {
-        compactArt?.visibility = View.GONE
-        compactWave?.visibility = View.GONE
-        compactWave?.setPlaying(false)
-        compactChargingGroup?.visibility = View.VISIBLE
-        compactBolt?.visibility = View.VISIBLE
-        if (lastCountedLevel != level || compactPercent?.text.isNullOrEmpty()) {
-            lastCountedLevel = level
-            animatePercent(level)
-        } else if (boltAnimator?.isRunning != true) {
-            startBoltAnimation()
-        }
     }
 
     private fun animatePercent(target: Int) {
@@ -1186,10 +2059,11 @@ class DynamicIslandService : Service() {
     private fun setCircularArt(view: ImageView?, bitmap: Bitmap?) {
         if (view == null) return
         if (bitmap != null) {
-            view.background = null
             view.clearColorFilter()
+            view.background = null
             view.setImageBitmap(bitmap)
         } else {
+            view.clearColorFilter()
             view.setImageResource(R.drawable.ic_music_note)
             view.setColorFilter(Color.WHITE)
             view.background = GradientDrawable().apply {
@@ -1200,7 +2074,7 @@ class DynamicIslandService : Service() {
     }
 
     private fun configureNotification(info: NotifInfo) {
-        val accent = info.accentColor ?: IslandColors.DEFAULT
+        val accent = info.accentColor ?: IslandMorphProfiles.spec(info.profile).accent
         val contrast = if (isLightColor(accent)) 0xFF191919.toInt() else Color.WHITE
 
         val badge = notifBadge
@@ -1221,7 +2095,6 @@ class DynamicIslandService : Service() {
         } catch (_: Exception) {
             ""
         }
-        // (android.text.format.DateFormat 사용)
 
         val iconView = notifIcon
         if (iconView != null) {
@@ -1236,7 +2109,7 @@ class DynamicIslandService : Service() {
                 iconView.setImageBitmap(info.icon)
             } else {
                 iconView.setPadding(dp(11), dp(11), dp(11), dp(11))
-                iconView.setImageResource(R.drawable.ic_chat)
+                iconView.setImageResource(IslandMorphProfiles.iconRes(info.profile))
                 iconView.setColorFilter(contrast)
             }
         }
@@ -1262,9 +2135,14 @@ class DynamicIslandService : Service() {
 
     private fun updateTicker() {
         handler.removeCallbacks(progressTicker)
+        handler.removeCallbacks(callTicker)
         if (visible && displayMode == Mode.MEDIA_EXPANDED && mediaInfo != null) {
             updateMediaProgress()
             handler.postDelayed(progressTicker, 500L)
+        }
+        if (visible && displayMode == Mode.COMPACT && notification?.profile == IslandProfileType.CALL && notifCollapsed) {
+            compactLabel?.text = callLabelText()
+            handler.postDelayed(callTicker, 1000L)
         }
     }
 
@@ -1296,14 +2174,39 @@ class DynamicIslandService : Service() {
 
     private fun onHostTapped() {
         when (displayMode) {
-            Mode.NOTIFICATION -> {
+            Mode.NOTIF_EXPANDED -> {
                 val n = notification
-                dismissNotification()
-                launchPendingIntent(n?.pendingIntent)
+                if (n != null && n.sticky) {
+                    notifCollapsed = true
+                    applyMode()
+                } else {
+                    dismissNotification()
+                    launchPendingIntent(n?.pendingIntent)
+                }
             }
-            Mode.MEDIA_COMPACT -> {
-                userExpanded = true
-                applyMode()
+            Mode.COMPACT -> {
+                val n = notification
+                if (n != null) {
+                    when (n.profile) {
+                        IslandProfileType.TIMER, IslandProfileType.NAVIGATION -> {
+                            if (notifCollapsed) {
+                                notifCollapsed = false
+                                applyMode()
+                            } else {
+                                launchPendingIntent(n.pendingIntent)
+                            }
+                        }
+                        IslandProfileType.CALL -> launchPendingIntent(n.pendingIntent)
+                        IslandProfileType.TRANSFER -> launchPendingIntent(n.pendingIntent)
+                        else -> {
+                            // 일반 앱이 컴팩트로 보이는 경우는 거의 없음 → 앱 열기
+                            launchPendingIntent(n.pendingIntent)
+                        }
+                    }
+                } else if (mediaInfo != null) {
+                    userExpanded = true
+                    applyMode()
+                }
             }
             Mode.MEDIA_EXPANDED -> {
                 userExpanded = false
@@ -1320,6 +2223,13 @@ class DynamicIslandService : Service() {
                 }
             }
             else -> {
+                // COMPACT with charging/transient/idle → nothing
+                if (notification == null && transient == null && chargingLevel == null && lowBatteryLevel == null) {
+                    if (mediaInfo != null) {
+                        userExpanded = true
+                        applyMode()
+                    }
+                }
             }
         }
     }
@@ -1327,7 +2237,11 @@ class DynamicIslandService : Service() {
     private fun dismissNotification() {
         notificationTimeout?.let { handler.removeCallbacks(it) }
         notificationTimeout = null
+        transferDoneTimeout?.let { handler.removeCallbacks(it) }
+        transferDoneTimeout = null
         notification = null
+        notifCollapsed = false
+        transferDone = false
         applyMode()
     }
 
@@ -1374,6 +2288,29 @@ class DynamicIslandService : Service() {
     private fun onBatteryEvent(level: Int, charging: Boolean, action: String?) {
         val turnedOn = charging && !lastCharging
         lastCharging = charging
+        if (level in 1..100) lastBatteryLevel = level
+
+        // v1.3.0: 저전력(20% 이하) 경고 바
+        if (charging || level > 20) {
+            lowBatteryNotified = false
+            if (lowBatteryLevel != null) {
+                lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+                lowBatteryTimeout = null
+                lowBatteryLevel = null
+            }
+        } else if (!charging && level in 1..20 && !lowBatteryNotified && chargingLevel == null) {
+            lowBatteryNotified = true
+            lowBatteryLevel = level
+            lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+            val r = Runnable {
+                lowBatteryTimeout = null
+                lowBatteryLevel = null
+                applyMode()
+            }
+            lowBatteryTimeout = r
+            handler.postDelayed(r, LOW_BATTERY_SHOW_MS)
+            applyMode()
+        }
 
         if (action == Intent.ACTION_POWER_DISCONNECTED || (!charging && chargingLevel != null)) {
             if (chargingLevel != null) {
@@ -1400,7 +2337,14 @@ class DynamicIslandService : Service() {
         notificationTimeout?.let { handler.removeCallbacks(it) }
         notificationTimeout = null
         notification = null
+        transientTimeout?.let { handler.removeCallbacks(it) }
+        transient = null
         demoActive = false
+        if (lowBatteryLevel != null) {
+            lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+            lowBatteryTimeout = null
+            lowBatteryLevel = null
+        }
         chargingLevel = level
         lastCountedLevel = Int.MIN_VALUE
         chargingTimeout?.let { handler.removeCallbacks(it) }
@@ -1416,14 +2360,30 @@ class DynamicIslandService : Service() {
         applyMode()
     }
 
+    private fun showLowBatteryDemo(level: Int) {
+        lowBatteryLevel = level
+        lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+        val r = Runnable {
+            lowBatteryTimeout = null
+            lowBatteryLevel = null
+            applyMode()
+        }
+        lowBatteryTimeout = r
+        handler.postDelayed(r, LOW_BATTERY_SHOW_MS)
+        applyMode()
+    }
+
     // ------------------------------------------------------------------- tests
 
     private fun onTestExpand() {
         notificationTimeout?.let { handler.removeCallbacks(it) }
         notificationTimeout = null
         notification = null
+        notifCollapsed = false
         chargingTimeout?.let { handler.removeCallbacks(it) }
         chargingTimeout = null
+        transientTimeout?.let { handler.removeCallbacks(it) }
+        transient = null
         if (chargingLevel != null) {
             chargingLevel = null
             stopBolt()
@@ -1444,6 +2404,126 @@ class DynamicIslandService : Service() {
         applyMode()
     }
 
+    private fun clearDemoOverlays() {
+        notificationTimeout?.let { handler.removeCallbacks(it) }
+        notificationTimeout = null
+        transferDoneTimeout?.let { handler.removeCallbacks(it) }
+        transferDoneTimeout = null
+        notification = null
+        notifCollapsed = false
+        transferDone = false
+        transientTimeout?.let { handler.removeCallbacks(it) }
+        transientTimeout = null
+        transient = null
+        chargingTimeout?.let { handler.removeCallbacks(it) }
+        chargingTimeout = null
+        chargingLevel = null
+        stopBolt()
+        chargingPercentAnimator?.cancel()
+        lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+        lowBatteryTimeout = null
+        lowBatteryLevel = null
+        demoActive = false
+        userExpanded = false
+    }
+
+    private fun syntheticNotif(
+        profile: IslandProfileType,
+        appName: String,
+        headline: String,
+        body: String,
+        accent: Int? = null,
+        progress: Int = -1
+    ): NotifInfo = NotifInfo(
+        packageName = packageName,
+        appName = appName,
+        headline = headline,
+        body = body,
+        accentColor = accent,
+        icon = null,
+        pendingIntent = null,
+        postedAt = System.currentTimeMillis(),
+        profile = profile,
+        progress = progress,
+        sticky = false,
+        key = "demo|${profile.name}|${SystemClock.uptimeMillis()}"
+    )
+
+    /** v1.3.0: 테스트 버튼 — 누를 때마다 13종+저전력 프로필을 차례로 미리보기 */
+    private fun onTestProfile() {
+        clearDemoOverlays()
+        demoProfileIndex = (demoProfileIndex + 1) % PROFILE_DEMO_COUNT
+        when (demoProfileIndex) {
+            0 -> { // MUSIC
+                if (mediaInfo?.isPlaying == true) {
+                    userExpanded = true
+                    applyMode()
+                } else {
+                    demoActive = true
+                    applyMode()
+                }
+            }
+            1 -> onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.NAVIGATION, "Google Maps",
+                    getString(R.string.demo_nav_title), getString(R.string.demo_nav_body)
+                )
+            )
+            2 -> onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.MESSAGING, getString(R.string.app_name_kakao),
+                    getString(R.string.test_kakao_sender), getString(R.string.test_kakao_body),
+                    accent = IslandColors.KAKAO
+                )
+            )
+            3 -> onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.AI_APP, "Pickle", "Pickle",
+                    getString(R.string.demo_ai_body), accent = IslandColors.PICKLE
+                )
+            )
+            4 -> onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.TIMER, getString(R.string.app_name_clock),
+                    getString(R.string.timer_label), "03:00"
+                )
+            )
+            5 -> showCharging(72)
+            6 -> showLowBatteryDemo(15)
+            7 -> onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.SYSTEM_EVENT, getString(R.string.app_name_confirm),
+                    getString(R.string.demo_system_title), getString(R.string.demo_system_body)
+                )
+            )
+            8 -> onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.CALL, getString(R.string.app_name_phone),
+                    getString(R.string.test_line_sender), getString(R.string.call_incoming_body)
+                )
+            )
+            9 -> onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.TRANSFER, getString(R.string.app_name_transfer),
+                    getString(R.string.demo_transfer_title), getString(R.string.demo_transfer_body),
+                    progress = 63
+                )
+            )
+            10 -> showTransient(IslandProfileType.RINGER_MODE, getString(R.string.ringer_sound), "", 2200L)
+            11 -> showTransient(
+                IslandProfileType.BLUETOOTH, "Baseus Bowie",
+                getString(R.string.bluetooth_connected), 2600L
+            )
+            12 -> onNotificationReceived(
+                syntheticNotif(
+                    IslandProfileType.ALARM_CALENDAR, getString(R.string.app_name_calendar),
+                    getString(R.string.demo_alarm_title), getString(R.string.demo_alarm_body)
+                )
+            )
+            13 -> showTransient(IslandProfileType.POWER_SAVE, getString(R.string.power_save_on), "", 2200L)
+        }
+    }
+
     private fun testNotification(type: Int) {
         val now = System.currentTimeMillis()
         val info = when (type) {
@@ -1457,7 +2537,8 @@ class DynamicIslandService : Service() {
                 pendingIntent = null,
                 postedAt = now,
                 isKakao = false,
-                isLine = true
+                isLine = true,
+                profile = IslandProfileType.MESSAGING
             )
             TEST_TYPE_GENERIC -> NotifInfo(
                 packageName = "com.google.android.apps.messaging",

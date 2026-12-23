@@ -56,19 +56,29 @@ class MainActivity : Activity() {
     private lateinit var txtNotifAccessStatus: TextView
     private lateinit var seekX: SeekBar
     private lateinit var seekY: SeekBar
-    private lateinit var seekWidth: SeekBar
-    private lateinit var seekHeight: SeekBar
+    private lateinit var seekScale: SeekBar
+    private lateinit var seekThickness: SeekBar
     private lateinit var txtValueX: TextView
     private lateinit var txtValueY: TextView
-    private lateinit var txtValueWidth: TextView
-    private lateinit var txtValueHeight: TextView
+    private lateinit var txtValueScale: TextView
+    private lateinit var txtValueThickness: TextView
     private lateinit var switchHideWhenIdle: Switch
     private lateinit var switchHideInCapture: Switch
+    private lateinit var switchDragToMove: Switch
+    private lateinit var switchSnapEdge: Switch
+    private lateinit var switchAutoHideVideo: Switch
+    private lateinit var switchAutoHideLandscape: Switch
+    private lateinit var switchVideoHideNotifications: Switch
     private lateinit var btnTestNotification: TextView
     private lateinit var btnTestCharging: TextView
     private lateinit var btnTestExpand: TextView
+    private lateinit var btnTestProfiles: TextView
     private lateinit var rowManageNotifApps: View
     private lateinit var txtManageNotifAppsStatus: TextView
+    private lateinit var presetRow: LinearLayout
+    private lateinit var orientationRow: LinearLayout
+    private val presetChips = ArrayList<TextView>()
+    private val orientationChips = ArrayList<TextView>()
 
     private var updatingUi = false
 
@@ -85,19 +95,27 @@ class MainActivity : Activity() {
         txtNotifAccessStatus = findViewById(R.id.txtNotifAccessStatus)
         seekX = findViewById(R.id.seekX)
         seekY = findViewById(R.id.seekY)
-        seekWidth = findViewById(R.id.seekWidth)
-        seekHeight = findViewById(R.id.seekHeight)
+        seekScale = findViewById(R.id.seekScale)
+        seekThickness = findViewById(R.id.seekThickness)
         txtValueX = findViewById(R.id.txtValueX)
         txtValueY = findViewById(R.id.txtValueY)
-        txtValueWidth = findViewById(R.id.txtValueWidth)
-        txtValueHeight = findViewById(R.id.txtValueHeight)
+        txtValueScale = findViewById(R.id.txtValueScale)
+        txtValueThickness = findViewById(R.id.txtValueThickness)
         switchHideWhenIdle = findViewById(R.id.switchHideWhenIdle)
         switchHideInCapture = findViewById(R.id.switchHideInCapture)
+        switchDragToMove = findViewById(R.id.switchDragToMove)
+        switchSnapEdge = findViewById(R.id.switchSnapEdge)
+        switchAutoHideVideo = findViewById(R.id.switchAutoHideVideo)
+        switchAutoHideLandscape = findViewById(R.id.switchAutoHideLandscape)
+        switchVideoHideNotifications = findViewById(R.id.switchVideoHideNotifications)
         btnTestNotification = findViewById(R.id.btnTestNotification)
         btnTestCharging = findViewById(R.id.btnTestCharging)
         btnTestExpand = findViewById(R.id.btnTestExpand)
+        btnTestProfiles = findViewById(R.id.btnTestProfiles)
         rowManageNotifApps = findViewById(R.id.rowManageNotifApps)
         txtManageNotifAppsStatus = findViewById(R.id.txtManageNotifAppsStatus)
+        presetRow = findViewById(R.id.presetRow)
+        orientationRow = findViewById(R.id.orientationRow)
 
         btnToggle.setOnClickListener {
             if (DynamicIslandService.isRunning) stopIsland() else startIsland()
@@ -108,6 +126,8 @@ class MainActivity : Activity() {
         rowManageNotifApps.setOnClickListener { showNotificationAppsDialog() }
 
         setupSliders()
+        buildPresetChips()
+        buildOrientationChips()
 
         switchHideWhenIdle.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingUi) prefs.hideWhenIdle = isChecked
@@ -118,12 +138,32 @@ class MainActivity : Activity() {
             if (!updatingUi) prefs.hideInCapture = isChecked
         }
 
+        // v1.3.0
+        switchDragToMove.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.dragToMove = isChecked
+        }
+        switchSnapEdge.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.snapToEdge = isChecked
+        }
+        switchAutoHideVideo.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.autoHideInVideo = isChecked
+        }
+        switchAutoHideLandscape.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.autoHideInLandscape = isChecked
+        }
+        switchVideoHideNotifications.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.videoHideNotifications = isChecked
+        }
+
         btnTestNotification.setOnClickListener { showNotificationTestDialog() }
         btnTestCharging.setOnClickListener {
             sendTest(DynamicIslandService.ACTION_TEST_CHARGING)
         }
         btnTestExpand.setOnClickListener {
             sendTest(DynamicIslandService.ACTION_TEST_EXPAND)
+        }
+        btnTestProfiles.setOnClickListener {
+            sendTest(DynamicIslandService.ACTION_TEST_PROFILE)
         }
     }
 
@@ -142,27 +182,37 @@ class MainActivity : Activity() {
     private fun setupSliders() {
         bindSlider(
             seekX, txtValueX,
-            IslandPrefs.MIN_OFFSET_X, IslandPrefs.MAX_OFFSET_X,
-            getter = { prefs.offsetXDp },
-            setter = { prefs.offsetXDp = it }
+            0, 100,
+            getter = { (prefs.posXRatio * 100f).toInt() },
+            setter = {
+                prefs.posXRatio = it / 100f
+                if (prefs.placement == IslandPrefs.PLACEMENT_CAMERA) prefs.placement = IslandPrefs.PLACEMENT_FREE
+            },
+            format = { getString(R.string.value_percent, it) }
         )
         bindSlider(
             seekY, txtValueY,
-            IslandPrefs.MIN_OFFSET_Y, IslandPrefs.MAX_OFFSET_Y,
-            getter = { prefs.offsetYDp },
-            setter = { prefs.offsetYDp = it }
+            0, 100,
+            getter = { (prefs.posYRatio * 100f).toInt() },
+            setter = {
+                prefs.posYRatio = it / 100f
+                if (prefs.placement == IslandPrefs.PLACEMENT_CAMERA) prefs.placement = IslandPrefs.PLACEMENT_FREE
+            },
+            format = { getString(R.string.value_percent, it) }
         )
         bindSlider(
-            seekWidth, txtValueWidth,
-            IslandPrefs.MIN_PILL_WIDTH, IslandPrefs.MAX_PILL_WIDTH,
-            getter = { prefs.pillWidthDp },
-            setter = { prefs.pillWidthDp = it }
+            seekScale, txtValueScale,
+            IslandPrefs.MIN_PILL_SCALE, IslandPrefs.MAX_PILL_SCALE,
+            getter = { prefs.pillScalePct },
+            setter = { prefs.pillScalePct = it },
+            format = { getString(R.string.value_percent, it) }
         )
         bindSlider(
-            seekHeight, txtValueHeight,
+            seekThickness, txtValueThickness,
             IslandPrefs.MIN_PILL_HEIGHT, IslandPrefs.MAX_PILL_HEIGHT,
             getter = { prefs.pillHeightDp },
-            setter = { prefs.pillHeightDp = it }
+            setter = { prefs.pillHeightDp = it },
+            format = { getString(R.string.value_dp, it) }
         )
     }
 
@@ -172,15 +222,16 @@ class MainActivity : Activity() {
         min: Int,
         max: Int,
         getter: () -> Int,
-        setter: (Int) -> Unit
+        setter: (Int) -> Unit,
+        format: (Int) -> String
     ) {
         seek.max = max - min
         seek.progress = (getter() - min).coerceIn(0, max - min)
-        label.text = getString(R.string.value_dp, getter())
+        label.text = format(getter())
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 val value = min + progress
-                label.text = getString(R.string.value_dp, value)
+                label.text = format(value)
                 if (fromUser) setter(value)
             }
 
@@ -193,10 +244,169 @@ class MainActivity : Activity() {
     }
 
     private fun updateValueLabels() {
-        txtValueX.text = getString(R.string.value_dp, prefs.offsetXDp)
-        txtValueY.text = getString(R.string.value_dp, prefs.offsetYDp)
-        txtValueWidth.text = getString(R.string.value_dp, prefs.pillWidthDp)
-        txtValueHeight.text = getString(R.string.value_dp, prefs.pillHeightDp)
+        txtValueX.text = getString(R.string.value_percent, (prefs.posXRatio * 100f).toInt())
+        txtValueY.text = getString(R.string.value_percent, (prefs.posYRatio * 100f).toInt())
+        txtValueScale.text = getString(R.string.value_percent, prefs.pillScalePct)
+        txtValueThickness.text = getString(R.string.value_dp, prefs.pillHeightDp)
+        seekX.progress = (prefs.posXRatio * 100f).toInt().coerceIn(0, 100)
+        seekY.progress = (prefs.posYRatio * 100f).toInt().coerceIn(0, 100)
+        seekScale.progress = (prefs.pillScalePct - IslandPrefs.MIN_PILL_SCALE)
+            .coerceIn(0, IslandPrefs.MAX_PILL_SCALE - IslandPrefs.MIN_PILL_SCALE)
+        seekThickness.progress = (prefs.pillHeightDp - IslandPrefs.MIN_PILL_HEIGHT)
+            .coerceIn(0, IslandPrefs.MAX_PILL_HEIGHT - IslandPrefs.MIN_PILL_HEIGHT)
+    }
+
+    // ------------------------------------------------------- v1.3.0 placement chips
+
+    private fun makeChip(label: String, selected: Boolean): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            gravity = Gravity.CENTER
+            setTextColor(if (selected) Color.WHITE else getColor(R.color.text_primary))
+            background = GradientDrawable().apply {
+                cornerRadius = dpF(100f)
+                if (selected) {
+                    setColor(0xFF3F6EF5.toInt())
+                } else {
+                    setColor(getColor(R.color.row))
+                    setStroke(dp(1), getColor(R.color.row_stroke))
+                }
+            }
+        }
+    }
+
+    private fun buildPresetChips() {
+        val labels = listOf(
+            R.string.preset_camera,
+            R.string.preset_center,
+            R.string.preset_lower,
+            R.string.preset_bottom,
+            R.string.preset_edge_left,
+            R.string.preset_edge_right
+        )
+        presetRow.removeAllViews()
+        presetChips.clear()
+        labels.forEachIndexed { index, res ->
+            val chip = makeChip(getString(res), false)
+            chip.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            chip.setOnClickListener { applyPreset(index) }
+            presetRow.addView(chip)
+            presetChips.add(chip)
+        }
+    }
+
+    private fun applyPreset(index: Int) {
+        when (index) {
+            0 -> { // 상단 중앙 (카메라)
+                prefs.placement = IslandPrefs.PLACEMENT_CAMERA
+                prefs.offsetXDp = 0
+                prefs.offsetYDp = 8
+            }
+            1 -> { // 화면 중앙
+                prefs.placement = IslandPrefs.PLACEMENT_FREE
+                prefs.posXRatio = 0.5f
+                prefs.posYRatio = 0.5f
+            }
+            2 -> { // 중앙 약간 아래 (한 손 추천)
+                prefs.placement = IslandPrefs.PLACEMENT_FREE
+                prefs.posXRatio = 0.5f
+                prefs.posYRatio = 0.62f
+            }
+            3 -> { // 최하단 중앙
+                prefs.placement = IslandPrefs.PLACEMENT_FREE
+                prefs.posXRatio = 0.5f
+                prefs.posYRatio = 0.90f
+            }
+            4 -> { // 왼쪽 엣지 (세로 패널)
+                prefs.placement = IslandPrefs.PLACEMENT_EDGE_LEFT
+                prefs.posXRatio = 0f
+                prefs.posYRatio = 0.5f
+            }
+            5 -> { // 오른쪽 엣지 (세로 패널)
+                prefs.placement = IslandPrefs.PLACEMENT_EDGE_RIGHT
+                prefs.posXRatio = 1f
+                prefs.posYRatio = 0.5f
+            }
+        }
+        refreshUi()
+    }
+
+    private fun activePresetIndex(): Int {
+        val x = prefs.posXRatio
+        val y = prefs.posYRatio
+        return when (prefs.placement) {
+            IslandPrefs.PLACEMENT_CAMERA -> 0
+            IslandPrefs.PLACEMENT_EDGE_LEFT -> if (kotlin.math.abs(y - 0.5f) < 0.03f) 4 else -1
+            IslandPrefs.PLACEMENT_EDGE_RIGHT -> if (kotlin.math.abs(y - 0.5f) < 0.03f) 5 else -1
+            else -> when {
+                kotlin.math.abs(x - 0.5f) < 0.03f && kotlin.math.abs(y - 0.5f) < 0.03f -> 1
+                kotlin.math.abs(x - 0.5f) < 0.03f && kotlin.math.abs(y - 0.62f) < 0.03f -> 2
+                kotlin.math.abs(x - 0.5f) < 0.03f && kotlin.math.abs(y - 0.90f) < 0.03f -> 3
+                else -> -1
+            }
+        }
+    }
+
+    private fun refreshPresetChips() {
+        val active = activePresetIndex()
+        presetRow.removeAllViews()
+        presetChips.clear()
+        val labels = listOf(
+            R.string.preset_camera, R.string.preset_center, R.string.preset_lower,
+            R.string.preset_bottom, R.string.preset_edge_left, R.string.preset_edge_right
+        )
+        labels.forEachIndexed { index, res ->
+            val chip = makeChip(getString(res), index == active)
+            chip.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            chip.setOnClickListener { applyPreset(index) }
+            presetRow.addView(chip)
+            presetChips.add(chip)
+        }
+    }
+
+    private fun buildOrientationChips() {
+        val labels = listOf(R.string.orient_auto, R.string.orient_horizontal, R.string.orient_vertical)
+        orientationRow.removeAllViews()
+        orientationChips.clear()
+        labels.forEachIndexed { index, res ->
+            val chip = makeChip(getString(res), false)
+            chip.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (index > 0) marginStart = dp(8)
+            }
+            chip.setOnClickListener {
+                prefs.panelOrientation = index
+                refreshOrientationChips()
+            }
+            orientationRow.addView(chip)
+            orientationChips.add(chip)
+        }
+    }
+
+    private fun refreshOrientationChips() {
+        val selected = prefs.panelOrientation
+        val labels = listOf(R.string.orient_auto, R.string.orient_horizontal, R.string.orient_vertical)
+        for (i in orientationChips.indices) {
+            val chip = orientationChips[i]
+            val on = i == selected
+            chip.setTextColor(if (on) Color.WHITE else getColor(R.color.text_primary))
+            chip.background = GradientDrawable().apply {
+                cornerRadius = dpF(100f)
+                if (on) {
+                    setColor(0xFF3F6EF5.toInt())
+                } else {
+                    setColor(getColor(R.color.row))
+                    setStroke(dp(1), getColor(R.color.row_stroke))
+                }
+            }
+            chip.text = getString(labels[i])
+        }
     }
 
     // --------------------------------------------------------------- ui state
@@ -238,9 +448,16 @@ class MainActivity : Activity() {
         updatingUi = true
         switchHideWhenIdle.isChecked = prefs.hideWhenIdle
         switchHideInCapture.isChecked = prefs.hideInCapture
+        switchDragToMove.isChecked = prefs.dragToMove
+        switchSnapEdge.isChecked = prefs.snapToEdge
+        switchAutoHideVideo.isChecked = prefs.autoHideInVideo
+        switchAutoHideLandscape.isChecked = prefs.autoHideInLandscape
+        switchVideoHideNotifications.isChecked = prefs.videoHideNotifications
         updatingUi = false
 
         updateValueLabels()
+        refreshPresetChips()
+        refreshOrientationChips()
         updateManageNotifAppsStatus()
     }
 

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Dynamic Android</string>
     <string name="main_title">Dynamic Android</string>
-    <string name="main_subtitle">A live pill overlay around your camera punch-hole</string>
+    <string name="main_subtitle">A live pill overlay anywhere on your screen</string>
     <string name="status_running">● Running</string>
     <string name="status_stopped">● Off</string>
     <string name="btn_start">Turn on Dynamic Android</string>
@@ -16,31 +16,48 @@
     <string name="perm_status_granted">Allowed</string>
     <string name="perm_status_needed">Permission needed · Tap to open settings</string>
 
-    <string name="section_appearance">② Position &amp; size</string>
-    <string name="appearance_hint">Line the pill up with the camera hole and adjust its size. Changes apply instantly.</string>
-    <string name="slider_x">Horizontal offset (X)</string>
-    <string name="slider_y">Vertical offset (Y)</string>
-    <string name="slider_width">Base width</string>
-    <string name="slider_height">Base height</string>
+    <string name="section_appearance">② Position, size &amp; free placement</string>
+    <string name="appearance_hint">Tap a preset or long-press the pill to move it anywhere. Changes apply instantly.</string>
+    <string name="preset_label">Placement presets</string>
+    <string name="preset_camera">Top center (camera)</string>
+    <string name="preset_center">Screen center</string>
+    <string name="preset_lower">Slightly below center (one-hand)</string>
+    <string name="preset_bottom">Bottom center</string>
+    <string name="preset_edge_left">Left edge (side panel)</string>
+    <string name="preset_edge_right">Right edge (side panel)</string>
+    <string name="orientation_label">Orientation</string>
+    <string name="orient_auto">Auto</string>
+    <string name="orient_horizontal">Horizontal pill</string>
+    <string name="orient_vertical">Vertical side panel</string>
+    <string name="slider_x">Horizontal position (X)</string>
+    <string name="slider_y">Vertical position (Y)</string>
+    <string name="slider_scale">Size (width)</string>
+    <string name="slider_thickness">Thickness (height)</string>
     <string name="value_dp">%1$d dp</string>
+    <string name="value_percent">%1$d%%</string>
+    <string name="pref_drag_to_move">Long-press to move freely</string>
+    <string name="pref_drag_to_move_desc">Hold the pill for about 0.4 s, then drag it anywhere on the screen. A quick tap still expands it.</string>
+    <string name="pref_snap_edge">Snap to edges</string>
+    <string name="pref_snap_edge_desc">When you let go near the left or right edge, the pill snaps into the vertical side panel there.</string>
     <string name="pref_hide_when_idle">Hide when idle</string>
     <string name="pref_hide_when_idle_desc">Hide the pill when nothing is playing or showing.</string>
 
     <string name="section_tests">③ Quick tests</string>
-    <string name="tests_hint">Tap while it is on to preview notification, charging and expand animations.</string>
+    <string name="tests_hint">Tap while it is on to preview notifications, charging, expanding and all 13 morph profiles.</string>
     <string name="btn_test_notification">KakaoTalk / LINE notification test</string>
     <string name="btn_test_charging">Charging test</string>
     <string name="btn_test_expand">Expand test</string>
+    <string name="btn_test_profiles">Preview morph profiles (next on each tap)</string>
     <string name="test_choose_app">Which notification should we test?</string>
     <string name="test_generic_label">Generic app notification</string>
 
-    <string name="main_tip">Tip: tap the pill to expand the media card, and tap the card again to fold it. Tap a notification card to open its app. You can change the overlay and notification access permissions anytime in phone settings.</string>
+    <string name="main_tip">Tip: tap the pill to expand, or press and hold then drag to move it anywhere. Tap a notification card to open its app.</string>
     <string name="toast_need_overlay">Please allow \'Display over other apps\' first.</string>
 
     <string name="channel_service_name">Dynamic Android running</string>
     <string name="channel_service_desc">Keeps the Dynamic Android pill on screen</string>
     <string name="service_notification_title">Dynamic Android is running</string>
-    <string name="service_notification_text">The pill is showing at the top of your screen.</string>
+    <string name="service_notification_text">The pill is showing on your screen.</string>
     <string name="notification_listener_label">Dynamic Android notification access</string>
 
     <string name="cd_prev">Previous track</string>
@@ -56,6 +73,11 @@
     <string name="app_name_yahoo_mail">Yahoo Mail</string>
     <string name="app_name_sms">Messages</string>
     <string name="app_name_email">Email</string>
+    <string name="app_name_clock">Clock</string>
+    <string name="app_name_confirm">Confirm</string>
+    <string name="app_name_phone">Phone</string>
+    <string name="app_name_transfer">File transfer</string>
+    <string name="app_name_calendar">Calendar</string>
 
     <string name="test_kakao_sender">Minsu</string>
     <string name="test_kakao_body">Are you free tonight? Let\'s grab dinner 😊</string>
@@ -66,6 +88,15 @@
 
     <string name="demo_title">Dynamic Android</string>
     <string name="demo_subtitle">Expanded preview</string>
+    <string name="demo_nav_title">900 m · Page St</string>
+    <string name="demo_nav_body">Continue straight, then turn left</string>
+    <string name="demo_ai_body">New update · emerald glow pulse</string>
+    <string name="demo_system_title">Done</string>
+    <string name="demo_system_body">Verification complete</string>
+    <string name="demo_transfer_title">Transferring file</string>
+    <string name="demo_transfer_body">In progress · 63%</string>
+    <string name="demo_alarm_title">07:00</string>
+    <string name="demo_alarm_body">Morning alarm</string>
 
     <string name="notif_line_media_placeholder">Sent a photo or sticker</string>
     <string name="notif_kakao_media_placeholder">Sent a photo</string>
@@ -115,4 +146,30 @@
     <string name="capture_hint">Screenshot and screen-recording alerts never appear in the pill, and the pill hides itself automatically while the screen is being recorded.</string>
     <string name="pref_hide_in_capture">Hide the pill from screenshots and recordings</string>
     <string name="pref_hide_in_capture_desc">If your phone supports it, the pill is left out of screenshots and recordings. Turn this off if screenshots show a black box.</string>
+
+    <!-- v1.3.0: Auto-hide during video -->
+    <string name="section_video_hide">⑥ Auto-hide while watching video</string>
+    <string name="video_hide_hint">The pill hides itself while video apps (YouTube, Netflix, TikTok, etc.) are playing or when the phone is in landscape full screen. It returns when you pause or leave the video app.</string>
+    <string name="pref_auto_hide_in_video">Hide while video is playing</string>
+    <string name="pref_auto_hide_in_video_desc">Hides the pill while major video apps (YouTube, Shorts, Netflix, TikTok, Instagram Reels, VLC, MX Player and more) are playing. Music-only apps never hide it.</string>
+    <string name="pref_auto_hide_landscape">Hide in landscape mode</string>
+    <string name="pref_auto_hide_landscape_desc">Hides the pill when the phone is rotated to landscape (full-screen video or games). Stays visible when only a music app is playing.</string>
+    <string name="pref_video_hide_notifications">Also hide notifications during video</string>
+    <string name="pref_video_hide_notifications_desc">When off, call, message and chat notifications still appear during video.</string>
+    <string name="video_apps_note">Supported video apps: YouTube, Shorts, Netflix, Disney+, Prime Video, TikTok, Instagram, Twitch, Coupang Play, Wavve, Tving, Watcha, Abema, U-NEXT, VLC, MX Player, Samsung Video</string>
+
+    <!-- v1.3.0: Profile labels -->
+    <string name="call_incoming_body">Incoming call</string>
+    <string name="call_active">In call</string>
+    <string name="ringer_sound">Sound mode</string>
+    <string name="ringer_vibrate">Vibrate mode</string>
+    <string name="ringer_silent">Silent mode</string>
+    <string name="bluetooth_connected">Connected</string>
+    <string name="bluetooth_audio_device">Audio device</string>
+    <string name="power_save_on">Power saving on</string>
+    <string name="power_save_off">Power saving off</string>
+    <string name="low_battery_label">Low Battery</string>
+    <string name="timer_label">Timer</string>
+    <string name="transfer_done">Done</string>
+    <string name="navigation_label">Navigation</string>
 </resources>

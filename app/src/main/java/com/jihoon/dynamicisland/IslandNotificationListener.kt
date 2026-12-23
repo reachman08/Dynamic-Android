@@ -254,6 +254,7 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     private fun publishCurrentMedia() {
+        publishPlaybackPresence()
         var chosen: MediaController? = null
         var fallback: MediaController? = null
 
@@ -340,6 +341,38 @@ class IslandNotificationListener : NotificationListenerService() {
         DynamicIslandService.instance?.onMediaChanged(info)
     }
 
+    /**
+     * v1.3.0: 영상 재생 자동 숨김 판단용 재생 상태 요약.
+     * 활성 MediaSession 중 PLAYING/BUFFERING 인 세션의 패키지를 영상 앱 / 음악 전용 앱으로 분류해 서비스에 알립니다.
+     */
+    private fun publishPlaybackPresence() {
+        var playingCount = 0
+        var videoPlaying = false
+        var musicOnlyCount = 0
+        for (c in controllers.values.toList()) {
+            val pkg = try {
+                c.packageName
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val state = try {
+                c.playbackState?.state
+            } catch (_: Exception) {
+                null
+            }
+            if (state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING) {
+                playingCount++
+                if (IslandProfiles.isVideoPackage(pkg)) videoPlaying = true
+                if (IslandProfiles.isMusicOnlyPackage(pkg)) musicOnlyCount++
+            }
+        }
+        val musicOnlyPlaying = playingCount > 0 && musicOnlyCount == playingCount
+        try {
+            DynamicIslandService.instance?.onPlaybackPresence(videoPlaying, musicOnlyPlaying)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun loadArtwork(md: MediaMetadata?): Bitmap? {
         if (md == null) return null
         val direct = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
@@ -392,38 +425,48 @@ class IslandNotificationListener : NotificationListenerService() {
             if (!prefs.isNotificationAllowed(pkg)) return
 
             // 2) 시스템 상주/진행률/그룹 요약 알림, 미디어 플레이어 알림은 제외
-            if (sb.isOngoing) return
-            val flags = n.flags
-            if (flags and Notification.FLAG_ONGOING_EVENT != 0) return
-            if (flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return
-            if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return
             if (pkg in SYSTEM_SKIP_PACKAGES) return
             // VISIBILITY_PUBLIC / VISIBILITY_PRIVATE 알림은 그대로 보여 주고, VISIBILITY_SECRET 만 건너뜁니다.
             if (n.visibility == Notification.VISIBILITY_SECRET) return
+            // 그룹 요약 알림 제외
+            if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
             val extras: Bundle = n.extras ?: return
 
-            // 진행률(다운로드/업로드 등) 알림 제외
-            if (extras.containsKey(Notification.EXTRA_PROGRESS_MAX) &&
-                extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
-            ) return
-
             // MediaSession 이 이미 표시 중인 미디어 플레이어 알림 제외
             if (isMediaNotification(pkg, n, extras)) return
+
+            val rawLabel = getAppLabel(pkg)
+            val brand = NotifBrands.match(pkg, rawLabel)
+
+            // v1.3.0: 앱/이벤트 카테고리별 모프 프로필 분류 + 진행률 + 고정 알림
+            val profile = classifyProfile(sb, n, extras, brand)
+            val stickyProfile = profile == IslandProfileType.CALL || profile == IslandProfileType.TRANSFER ||
+                profile == IslandProfileType.NAVIGATION || profile == IslandProfileType.TIMER
+            val ongoing = isOngoingNotification(sb, n)
+            // 고정 프로필(통화·전송·내비·타이머)이 아니면 기존처럼 상주 알림은 무시
+            if (ongoing && !stickyProfile) return
+
+            var progress = -1
+            if (profile == IslandProfileType.TRANSFER) {
+                val pmax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+                val pcur = extras.getInt(Notification.EXTRA_PROGRESS, -1)
+                if (pmax > 0 && pcur >= 0) {
+                    progress = ((pcur.toLong() * 100L) / pmax.toLong()).toInt().coerceIn(0, 100)
+                }
+            }
 
             // 3) 모든 실제 앱 알림 표시 (카톡·LINE·문자·이메일·인스타그램·Pickle·Muse·Gemini 등)
             val isLine = pkg in LINE_PACKAGES
             val isKakao = pkg in KAKAO_PACKAGES
             val parsed = parseText(sb, n, extras, isLine, isKakao) ?: return
 
-            val rawLabel = getAppLabel(pkg)
-            val brand = NotifBrands.match(pkg, rawLabel)
             if (brand != null) {
                 // AI 비서 브랜드 알림은 앱·제목만 짧게 디버그 로그로 남깁니다 (내용은 기록하지 않음).
                 Log.d(TAG, "brand notification: ${brand.name} pkg=$pkg vis=${n.visibility} title=${parsed.first}")
             }
             val icon = loadNotificationIcon(pkg, n)
-            val accent = accentFor(pkg, n.category, brand)
+            val accent = accentForProfile(pkg, n.category, brand, profile)
             val info = NotifInfo(
                 packageName = pkg,
                 appName = appLabelFor(pkg, n.category, brand),
@@ -434,11 +477,88 @@ class IslandNotificationListener : NotificationListenerService() {
                 pendingIntent = n.contentIntent,
                 postedAt = sb.postTime.takeIf { it > 0 } ?: System.currentTimeMillis(),
                 isKakao = isKakao,
-                isLine = isLine
+                isLine = isLine,
+                profile = profile,
+                progress = progress,
+                sticky = stickyProfile,
+                key = notificationKey(sb)
             )
             DynamicIslandService.instance?.onNotificationReceived(info)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to handle notification", e)
+        }
+    }
+
+    private val CALL_META_WORDS = listOf("call", "통화", "전화", "着信", "通話")
+    private val TIMER_WORDS = listOf("timer", "stopwatch", "타이머", "스톱워치", "タイマー", "ストップウォッチ")
+    private val SYSTEM_WORDS = listOf(
+        "완료", "확인됨", "인증", "보안", "登録完了", "設定完了", "認証", "verified", "verification",
+        "complete", "completed", "success", "security", "passkey"
+    )
+
+    /**
+     * v1.3.0: 알림 하나를 앱/이벤트 카테고리(모프 프로필)로 분류합니다.
+     * 우선순위: 통화 → 전송(진행률) → 내비게이션 → 알람/캘린더 → 타이머 → AI 앱 → 시스템 이벤트 → 메시지.
+     */
+    private fun classifyProfile(
+        sbn: StatusBarNotification,
+        n: Notification,
+        extras: Bundle,
+        brand: NotifBrand?
+    ): IslandProfileType {
+        val pkg = sbn.packageName ?: ""
+        val ongoing = isOngoingNotification(sbn, n)
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = (extras.getCharSequence(Notification.EXTRA_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString().orEmpty()
+        val norm = normalizeMeta("$title $text ${n.channelId ?: ""} ${sbn.tag ?: ""}")
+
+        if (isCallNotification(sbn, n)) return IslandProfileType.CALL
+
+        val pmax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0)
+        val pcur = extras.getInt(Notification.EXTRA_PROGRESS, -1)
+        if (pmax > 0 && pcur >= 0) return IslandProfileType.TRANSFER
+
+        if (n.category == Notification.CATEGORY_NAVIGATION) return IslandProfileType.NAVIGATION
+        if (IslandProfiles.isNavPackage(pkg) && (ongoing || n.category == null)) return IslandProfileType.NAVIGATION
+
+        if (n.category == Notification.CATEGORY_ALARM || n.category == Notification.CATEGORY_REMINDER ||
+            n.category == Notification.CATEGORY_EVENT || IslandProfiles.isCalendarPackage(pkg)
+        ) return IslandProfileType.ALARM_CALENDAR
+
+        if (IslandProfiles.isTimerPackage(pkg) &&
+            (n.category == Notification.CATEGORY_STOPWATCH || ongoing || TIMER_WORDS.any { norm.contains(it) })
+        ) return IslandProfileType.TIMER
+
+        if (brand != null && brand in IslandProfiles.AI_BRANDS) return IslandProfileType.AI_APP
+
+        if (n.category == Notification.CATEGORY_STATUS) return IslandProfileType.SYSTEM_EVENT
+        if (IslandProfiles.isSystemPackage(pkg) && SYSTEM_WORDS.any { norm.contains(it) }) {
+            return IslandProfileType.SYSTEM_EVENT
+        }
+        return IslandProfileType.MESSAGING
+    }
+
+    private fun isCallNotification(sbn: StatusBarNotification, n: Notification): Boolean {
+        val pkg = sbn.packageName ?: ""
+        if (n.category == Notification.CATEGORY_CALL) return true
+        if (!IslandProfiles.isCallPackage(pkg)) return false
+        if (n.fullScreenIntent != null) return true
+        val meta = normalizeMeta("${sbn.tag ?: ""} ${n.channelId ?: ""}")
+        return CALL_META_WORDS.any { meta.contains(it) }
+    }
+
+    private fun accentForProfile(pkg: String, category: String?, brand: NotifBrand?, profile: IslandProfileType): Int? {
+        return when (profile) {
+            IslandProfileType.MESSAGING -> accentFor(pkg, category, brand)
+            IslandProfileType.AI_APP -> brand?.accent ?: IslandColors.PICKLE
+            IslandProfileType.CALL -> IslandMorphProfiles.spec(IslandProfileType.CALL).accent
+            IslandProfileType.TRANSFER -> IslandMorphProfiles.spec(IslandProfileType.TRANSFER).accent
+            IslandProfileType.NAVIGATION -> IslandMorphProfiles.spec(IslandProfileType.NAVIGATION).accent
+            IslandProfileType.TIMER -> IslandMorphProfiles.spec(IslandProfileType.TIMER).accent
+            IslandProfileType.ALARM_CALENDAR -> IslandMorphProfiles.spec(IslandProfileType.ALARM_CALENDAR).accent
+            IslandProfileType.SYSTEM_EVENT -> IslandMorphProfiles.spec(IslandProfileType.SYSTEM_EVENT).accent
+            else -> accentFor(pkg, category, brand)
         }
     }
 
@@ -556,6 +676,11 @@ class IslandNotificationListener : NotificationListenerService() {
             val key = notificationKey(sb)
             val removed = synchronized(recordingKeys) { recordingKeys.remove(key) }
             if (removed) refreshRecordingState()
+            // v1.3.0: 고정 알림(통화·타이머·내비·전송)이 사라지면 서비스에 알립니다.
+            try {
+                DynamicIslandService.instance?.onNotificationRemovedByKey(key)
+            } catch (_: Exception) {
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to handle removed notification", e)
         }
