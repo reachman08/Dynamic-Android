@@ -244,6 +244,42 @@ class DynamicIslandService : Service() {
     private var lastRingerMode: Int = -1
     private var lastPowerSave: Boolean? = null
 
+    // ---- v1.3.8 스마트 감지 센서 (Auto-Peek) 상태 ----
+    private var peekActive: Boolean = false
+    private var peekDurationMs: Long = 5000L
+    private var peekHeld: Boolean = false
+    private var peekTimerScheduled: Boolean = false
+    private var wakeZoneView: View? = null
+    private var wakeZoneTouchDown: Boolean = false
+    private var fullChargeNotified: Boolean = false
+    private var lastMusicPlaying: Boolean = false
+    private var lastMusicKey: String? = null
+    private var homePackageName: String? = null
+    private var homePackageResolved: Boolean = false
+    private val peekEndRunnable = Runnable { onPeekEnd() }
+    private val screenPowerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    // v1.3.8: 화면이 꺼지면 peek·깨우기 존을 즉시 정리
+                    if (prefs.autoPeekEnabled) {
+                        if (peekActive || peekTimerScheduled) {
+                            endPeek(expired = true)
+                        } else {
+                            clearAutoPeekTransients()
+                            if (rootView != null) applyMode()
+                        }
+                    } else if (rootView != null) applyMode()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    // 화면 꺼진 동안 쌓인 stale 이벤트 정리 후 표시 갱신
+                    if (prefs.autoPeekEnabled && !peekActive) clearAutoPeekTransients()
+                    if (rootView != null) applyMode()
+                }
+            }
+        }
+    }
+
     // v1.3.2: GitHub 원격 캐릭터 팩 (filesDir/characters.json 캐시)
     private var remotePack: RemoteCharacterManager.RemotePack? = null
 
@@ -314,6 +350,17 @@ class DynamicIslandService : Service() {
                 }
                 foregroundMonitor?.refreshNow()
             }
+            // v1.3.8: Auto-Peek 설정이 바뀌면 포그라운드 감지(앱 전환 센서)를 즉시 갱신하고,
+            // 마스터를 끄면 진행 중인 peek 를 이벤트 정리 없이 종료
+            if (key == null || key.startsWith("auto_peek") || key == "full_charge_pct") {
+                foregroundMonitor?.refreshNow()
+                if (!prefs.autoPeekEnabled && peekActive) {
+                    handler.removeCallbacks(peekEndRunnable)
+                    peekTimerScheduled = false
+                    peekActive = false
+                    peekHeld = false
+                }
+            }
             applyMode()
         }
     }
@@ -382,6 +429,7 @@ class DynamicIslandService : Service() {
         lastCharging = BatteryReceiver.isCurrentlyCharging(this)
         lastBatteryLevel = BatteryReceiver.readBatteryPercent(this)
         lowBatteryNotified = lastBatteryLevel in 1..20
+        fullChargeNotified = lastCharging && lastBatteryLevel >= prefs.fullChargePct
 
         batteryReceiver = BatteryReceiver { level, charging, action ->
             onBatteryEvent(level, charging, action)
@@ -402,9 +450,13 @@ class DynamicIslandService : Service() {
         handler.post { IslandNotificationListener.instance?.refreshNow() }
 
         // v1.3.5: 선택(opt-in) '사용 정보 접근' 기반 포그라운드 감시 시작 (권한 없으면 조용히 대기)
+        // v1.3.8: Auto-Peek 앱 전환 센서도 같은 감시를 사용
         foregroundMonitor = ForegroundAppMonitor(
             context = this,
-            isEnabled = { prefs.autoHideInVideo && prefs.videoUsageDetect }
+            isEnabled = {
+                (prefs.autoHideInVideo && prefs.videoUsageDetect) ||
+                    (prefs.autoPeekEnabled && prefs.autoPeekOnAppSwitch)
+            }
         ) { pkg -> onForegroundPackageChanged(pkg) }
         foregroundMonitor?.start()
     }
@@ -442,6 +494,19 @@ class DynamicIslandService : Service() {
             )
         } catch (e: Exception) {
             Log.w(TAG, "Power save receiver register failed", e)
+        }
+        // v1.3.8: 화면 꺼짐/켜짐 — peek·깨우기 존 정리
+        try {
+            registerReceiver(
+                screenPowerReceiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                },
+                Context.RECEIVER_NOT_EXPORTED
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Screen power receiver register failed", e)
         }
     }
 
@@ -520,6 +585,14 @@ class DynamicIslandService : Service() {
             unregisterReceiver(powerSaveReceiver)
         } catch (_: Exception) {
         }
+        try {
+            unregisterReceiver(screenPowerReceiver)
+        } catch (_: Exception) {
+        }
+        // v1.3.8: 깨우기 존 창 정리
+        removeWakeZone()
+        peekTimerScheduled = false
+        peekActive = false
         try {
             getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(audioDeviceCallback)
         } catch (_: Exception) {
@@ -616,6 +689,9 @@ class DynamicIslandService : Service() {
                         dragTapCancelled = false
                         dragMoved = false
                         draggingNow = false
+                        // v1.3.8: 손가락이 닿아 있는 동안 Auto-Peek 숨김 타이머 일시정지
+                        peekHeld = true
+                        ensurePeekTimer()
                         noteUserActivity()
                         if (prefs.dragToMove) handler.postDelayed(dragLongPressRunnable, DRAG_LONG_PRESS_MS)
                         return true
@@ -638,11 +714,15 @@ class DynamicIslandService : Service() {
                         handler.removeCallbacks(dragLongPressRunnable)
                         val wasDrag = draggingNow
                         draggingNow = false
+                        // v1.3.8: 손을 떼면 peek 타이머를 N초로 새로 시작
+                        peekHeld = false
                         if (wasDrag && dragMoved) {
                             finishDrag()
                         } else if (e.actionMasked == MotionEvent.ACTION_UP && !dragTapCancelled) {
                             view.performClick()
                             onHostTapped()
+                        } else {
+                            ensurePeekTimer()
                         }
                         return true
                     }
@@ -711,6 +791,19 @@ class DynamicIslandService : Service() {
             windowManager.updateViewLayout(root, lp)
         } catch (_: Exception) {
         }
+        // v1.3.8: 깨우기 존 창도 같은 캡처 차단 정책을 따른다
+        wakeZoneView?.let { wv ->
+            val wlp = wv.layoutParams as? WindowManager.LayoutParams ?: return@let
+            val whas = (wlp.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+            if (want != whas) {
+                wlp.flags = if (want) wlp.flags or WindowManager.LayoutParams.FLAG_SECURE
+                else wlp.flags and WindowManager.LayoutParams.FLAG_SECURE.inv()
+                try {
+                    windowManager.updateViewLayout(wv, wlp)
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 
     fun setScreenRecordingActive(active: Boolean) {
@@ -734,8 +827,31 @@ class DynamicIslandService : Service() {
 
     private fun onForegroundPackageChanged(pkg: String?) {
         // v1.3.6: 패키지가 바뀌면 항상 applyMode — before==after 로 상태 변화를 놓치지 않음
+        val prev = foregroundPackage
         foregroundPackage = pkg
+        // v1.3.8: 앱 전환 감지 — 새 앱으로 전환된 순간 N초 등장 후 자동 숨김
+        //  · 자기 자신·기본 홈 런처·영상 숨김(우선)은 제외. 일시 시스템 패키지는 ForegroundAppMonitor가 이미 무시.
+        val switched = !pkg.isNullOrEmpty() && pkg != prev && pkg != packageName && pkg != resolveHomePackage()
+        if (switched && prefs.autoPeekEnabled && prefs.autoPeekOnAppSwitch && rootView != null) {
+            if (!videoHideActive()) {
+                startPeek(peekBaseMs())
+            }
+        }
         if (rootView != null) applyMode()
+    }
+
+    /** v1.3.8: 기본 홈 런처 패키지 (앱 전환 peek 제외용) */
+    private fun resolveHomePackage(): String? {
+        if (!homePackageResolved) {
+            homePackageResolved = true
+            homePackageName = try {
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return homePackageName
     }
 
     /** v1.3.6: 설정 ⑥ 카드 진단 1줄용 상태 텍스트 (실기기에서 마지막 감지 앱·분류·숨김·권한을 눈으로 확인) */
@@ -777,8 +893,17 @@ class DynamicIslandService : Service() {
 
     /** IslandNotificationListener 에서 미디어 세션이 바뀔 때 호출 */
     fun onMediaChanged(info: MediaInfo?) {
+        // v1.3.8: 음악 감지 — 재생 시작(false→true) 또는 곡/트랙 변경 시에만 N초 등장 후 숨김
+        val playing = info?.isPlaying == true
+        val key = if (info != null) AutoPeekBook.musicKey(info.packageName, info.title, info.artist) else ""
+        val ev = AutoPeekBook.musicEvent(lastMusicPlaying, lastMusicKey, playing, key)
+        lastMusicPlaying = playing
+        if (playing) lastMusicKey = key
         mediaInfo = info
         if (info == null) userExpanded = false
+        if (ev != AutoPeekBook.MusicEvent.NONE && prefs.autoPeekEnabled && prefs.autoPeekMusicEvents && rootView != null) {
+            if (!videoHideActive()) startPeek(peekBaseMs())
+        }
         if (rootView != null) applyMode()
     }
 
@@ -848,16 +973,32 @@ class DynamicIslandService : Service() {
             }
             // TRANSFER sticky 는 진행률이 갱신되는 동안 유지 (제거 시 onNotificationRemovedByKey)
         } else {
-            val r = Runnable {
-                notificationTimeout = null
-                if (notification?.key == info.key) notification = null
-                notifCollapsed = false
-                transferDone = false
-                applyMode()
+            // v1.3.8: Auto-Peek 모드에서는 비고정 알림의 4.5초 자동 제거 타이머를 걸지 않고
+            // peek 만료(clearAutoPeekTransients)가 제어합니다.
+            if (!prefs.autoPeekEnabled) {
+                val r = Runnable {
+                    notificationTimeout = null
+                    if (notification?.key == info.key) notification = null
+                    notifCollapsed = false
+                    transferDone = false
+                    applyMode()
+                }
+                notificationTimeout = r
+                val delay = if (info.profile == IslandProfileType.TRANSFER) 3000L else NOTIFICATION_SHOW_MS
+                handler.postDelayed(r, delay)
             }
-            notificationTimeout = r
-            val delay = if (info.profile == IslandProfileType.TRANSFER) 3000L else NOTIFICATION_SHOW_MS
-            handler.postDelayed(r, delay)
+        }
+        // v1.3.8: 알림 감지 — 알림 올 때 등장, 터치/확장 중 정지, 손 떼고 N초 뒤 숨김.
+        //  · 고정(pinned: 타이머 alwaysShow / 통화)은 peek 없이도 계속 표시.
+        //  · 타이머 alwaysShow OFF(이벤트 모드)에서는 같은 알림 갱신(sameKey)으로 다시 띄우지 않음.
+        if (prefs.autoPeekEnabled) {
+            val isTimer = info.profile == IslandProfileType.TIMER
+            val pinned = AutoPeekBook.isPinned(isTimer, info.profile == IslandProfileType.CALL, prefs.autoPeekTimerAlwaysShow)
+            val timerEventUpdate = isTimer && !prefs.autoPeekTimerAlwaysShow && sameKey
+            if (!pinned && !timerEventUpdate) {
+                startPeek(peekBaseMs())
+                return
+            }
         }
         applyMode()
     }
@@ -882,6 +1023,12 @@ class DynamicIslandService : Service() {
     private fun showTransient(profile: IslandProfileType, label: String, sub: String = "", durationMs: Long = TRANSIENT_SHOW_MS) {
         transientTimeout?.let { handler.removeCallbacks(it) }
         transient = TransientEvent(profile, label, sub)
+        if (prefs.autoPeekEnabled) {
+            // v1.3.8: Auto-Peek 모드에서는 이 이벤트도 peek 창으로 보여 주고 만료 시 정리
+            transientTimeout = null
+            startPeek(durationMs)
+            return
+        }
         val r = Runnable {
             transientTimeout = null
             transient = null
@@ -891,6 +1038,231 @@ class DynamicIslandService : Service() {
         handler.postDelayed(r, durationMs)
         applyMode()
     }
+
+    // --------------------------------------------------- v1.3.8 스마트 감지 센서 (Auto-Peek)
+
+    private fun peekBaseMs(): Long = AutoPeekBook.timeoutMs(prefs.autoPeekTimeoutSec)
+
+    /**
+     * Auto-Peek 기간 시작. 같은 순간 여러 트리거가 겹쳐도 타이머를 N초로 새로 채웁니다.
+     * 화면이 꺼져 있으면 무시합니다(충전 중 꽂기 등).
+     */
+    private fun startPeek(durationMs: Long = peekBaseMs()) {
+        if (!prefs.autoPeekEnabled) return
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm != null && !pm.isInteractive) return
+        peekActive = true
+        peekDurationMs = durationMs
+        handler.removeCallbacks(peekEndRunnable)
+        peekTimerScheduled = false
+        if (rootView != null) applyMode() else ensurePeekTimer()
+    }
+
+    private fun endPeek(expired: Boolean) {
+        handler.removeCallbacks(peekEndRunnable)
+        peekTimerScheduled = false
+        peekActive = false
+        peekHeld = false
+        if (expired) clearAutoPeekTransients()
+        if (rootView != null) applyMode()
+    }
+
+    private fun onPeekEnd() {
+        peekTimerScheduled = false
+        if (!prefs.autoPeekEnabled || !peekActive) return
+        // 손가락·확장 카드 등으로 보고 있는 중이면 만료하지 않고 대기(ensurePeekTimer 가 재개)
+        if (peekHeld || userExpanded || batteryExpanded || demoActive) return
+        endPeek(expired = true)
+    }
+
+    /**
+     * peek 만료 시 화면 정리. 고정(pinned: 타이머 alwaysShow / 통화) 알림은 보존합니다.
+     * 타이머 알림은 alwaysShow OFF 여도 지우지 않고 computeMode 가 숨김 — 깨우기로 다시 볼 수 있게.
+     */
+    private fun clearAutoPeekTransients() {
+        notificationTimeout?.let { handler.removeCallbacks(it) }
+        notificationTimeout = null
+        transferDoneTimeout?.let { handler.removeCallbacks(it) }
+        transferDoneTimeout = null
+        val n = notification
+        val pinned = n != null && AutoPeekBook.isPinned(
+            isTimer = n.profile == IslandProfileType.TIMER,
+            isCall = n.profile == IslandProfileType.CALL,
+            alwaysShow = prefs.autoPeekTimerAlwaysShow
+        )
+        if (n != null && !pinned && n.profile != IslandProfileType.TIMER) {
+            notification = null
+            notifCollapsed = false
+            transferDone = false
+        }
+        transientTimeout?.let { handler.removeCallbacks(it) }
+        transientTimeout = null
+        transient = null
+        chargingTimeout?.let { handler.removeCallbacks(it) }
+        chargingTimeout = null
+        chargingLevel = null
+        batteryExpanded = false
+        stopBolt()
+        chargingPercentAnimator?.cancel()
+        lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+        lowBatteryTimeout = null
+        lowBatteryLevel = null
+        idleDemoTimeout?.let { handler.removeCallbacks(it) }
+        idleDemoTimeout = null
+        demoActive = false
+        userExpanded = false
+    }
+
+    /**
+     * 숨김 타이머 유지/재개. 유지 조건(손가락 DOWN · 미디어 확장 · 배터리 카드 · 데모)이면
+     * 타이머를 제거해 계속 보이게 하고, 조건이 풀리면 N초를 새로 채웁니다.
+     * applyMode 시작에서 매번 호출되지만 예약 중이면 건드리지 않아 타이머가 연장되지 않습니다.
+     */
+    private fun ensurePeekTimer() {
+        if (!prefs.autoPeekEnabled || !peekActive) {
+            if (peekTimerScheduled) {
+                handler.removeCallbacks(peekEndRunnable)
+                peekTimerScheduled = false
+            }
+            return
+        }
+        val held = peekHeld || userExpanded || batteryExpanded || demoActive
+        if (held) {
+            if (peekTimerScheduled) {
+                handler.removeCallbacks(peekEndRunnable)
+                peekTimerScheduled = false
+            }
+            return
+        }
+        if (!peekTimerScheduled) {
+            peekTimerScheduled = true
+            handler.postDelayed(peekEndRunnable, peekDurationMs)
+        }
+    }
+
+    private fun isScreenInteractive(): Boolean {
+        val pm = getSystemService(PowerManager::class.java)
+        return pm == null || pm.isInteractive
+    }
+
+    // -------------------------------------------------- v1.3.8 깨우기 존 (투명 오버레이 창)
+
+    private fun updateWakeZoneFor(mode: Mode) {
+        val show = mode == Mode.HIDDEN && prefs.autoPeekEnabled && prefs.autoPeekWakeZone &&
+            !videoHideActive() && !screenRecordingActive && isScreenInteractive() && rootView != null
+        if (!show) {
+            removeWakeZone()
+            return
+        }
+        if (wakeZoneView != null) {
+            positionWakeZone()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) return
+        val box = wakeZoneBoxPx()
+        val v = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            contentDescription = getString(R.string.auto_peek_wake_zone_cd)
+            isClickable = true
+            setOnTouchListener { view, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        wakeZoneTouchDown = true
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val tap = wakeZoneTouchDown
+                        wakeZoneTouchDown = false
+                        if (tap) {
+                            view.performClick()
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            // 즉시 N초 소환
+                            startPeek(peekBaseMs())
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        wakeZoneTouchDown = false
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+        val lp = WindowManager.LayoutParams(
+            box.width,
+            box.height,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            wakeZoneWindowFlags(),
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = box.left
+            y = box.top
+            layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            fitInsetsTypes = 0
+            title = "DynamicIslandWakeZone"
+        }
+        try {
+            windowManager.addView(v, lp)
+            wakeZoneView = v
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to add wake zone window", e)
+            wakeZoneView = null
+        }
+    }
+
+    private fun wakeZoneWindowFlags(): Int {
+        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+        if (prefs.hideInCapture) flags = flags or WindowManager.LayoutParams.FLAG_SECURE
+        return flags
+    }
+
+    private fun positionWakeZone() {
+        val v = wakeZoneView ?: return
+        val lp = v.layoutParams as? WindowManager.LayoutParams ?: return
+        val box = wakeZoneBoxPx()
+        if (lp.width == box.width && lp.height == box.height && lp.x == box.left && lp.y == box.top) return
+        lp.width = box.width
+        lp.height = box.height
+        lp.x = box.left
+        lp.y = box.top
+        try {
+            windowManager.updateViewLayout(v, lp)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun removeWakeZone() {
+        val v = wakeZoneView ?: return
+        wakeZoneView = null
+        wakeZoneTouchDown = false
+        try {
+            windowManager.removeView(v)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun wakeZoneBoxPx(): AutoPeekBook.Box = AutoPeekBook.wakeZoneBox(
+        screenW = screenWidthPx(),
+        screenH = screenHeightPx(),
+        density = resources.displayMetrics.density,
+        placement = prefs.placement,
+        posX = prefs.posXRatio,
+        posY = prefs.posYRatio,
+        offsetXDp = prefs.offsetXDp,
+        offsetYDp = prefs.offsetYDp,
+        pillWidthDp = prefs.effectivePillWidthDp,
+        pillHeightDp = prefs.pillHeightDp,
+        edgeWidthDp = prefs.edgeWidthDp,
+        edgeLengthDp = prefs.edgeLengthDp,
+        edgeMarginDp = prefs.edgeMarginDp
+    )
 
     // ------------------------------------------------------------------ mode
 
@@ -921,8 +1293,16 @@ class DynamicIslandService : Service() {
         if (screenRecordingActive) return Mode.HIDDEN
         val vhide = videoHideActive()
         if (vhide && prefs.videoHideNotifications) return Mode.HIDDEN
-        if (notification != null) {
-            val n = notification!!
+        // v1.3.8: Auto-Peek 모드 — 평소엔 숨기고, peek 중이거나 고정(pinned) 알림이 있을 때만 표시
+        val peekOn = prefs.autoPeekEnabled
+        val n = notification
+        val pinned = peekOn && n != null && AutoPeekBook.isPinned(
+            isTimer = n.profile == IslandProfileType.TIMER,
+            isCall = n.profile == IslandProfileType.CALL,
+            alwaysShow = prefs.autoPeekTimerAlwaysShow
+        )
+        val peeking = !peekOn || peekActive || pinned
+        if (n != null && peeking) {
             return when {
                 n.profile == IslandProfileType.TRANSFER -> Mode.COMPACT
                 notifCollapsed -> Mode.COMPACT
@@ -930,16 +1310,20 @@ class DynamicIslandService : Service() {
             }
         }
         if (vhide) return Mode.HIDDEN
-        if (transient != null) return Mode.COMPACT
+        if (transient != null && peeking) return Mode.COMPACT
         // v1.3.1: 배터리 상태 알약을 터치하면 배터리 충전 상태 카드로 확장
-        if (chargingLevel != null || lowBatteryLevel != null) {
+        if ((chargingLevel != null || lowBatteryLevel != null) && peeking) {
             return if (batteryExpanded) Mode.BATTERY_EXPANDED else Mode.COMPACT
         }
         if (demoActive) return Mode.DEMO_EXPANDED
         val m = mediaInfo
         if (m != null) {
             if (userExpanded) return Mode.MEDIA_EXPANDED
-            if (m.isPlaying) return Mode.COMPACT
+            if (m.isPlaying && peeking) return Mode.COMPACT
+        }
+        if (peekOn) {
+            // peek 중인데 이벤트가 없으면 IDLE(아이콘·알약) 잠깐 보여 주고, 아니면 숨김
+            return if (peekActive) Mode.IDLE else Mode.HIDDEN
         }
         return if (prefs.hideWhenIdle) Mode.HIDDEN else Mode.IDLE
     }
@@ -969,10 +1353,14 @@ class DynamicIslandService : Service() {
     private fun applyMode(resetIdle: Boolean = true) {
         val root = rootView ?: return
         applyCapturePolicy()
+        // v1.3.8: Auto-Peek 숨김 타이머 유지/재개(손·확장 중이면 정지, 풀리면 N초 새로)
+        ensurePeekTimer()
         // v1.3.6: 말풍선 모양 프리셋이면 알약/카드 아래 여백에 삼각 꼬리를 그림
         morphView?.setSpeechTail(prefs.pillShapeStyle == PillShapeStyle.BUBBLE)
         val mode = computeMode()
         displayMode = mode
+        // v1.3.8: 숨김 상태에서만 투명 깨우기 영역 표시 (영상 숨김·화면 녹화·화면 꺼짐 시 제외)
+        updateWakeZoneFor(mode)
 
         // v1.3.1: 유휴 자동 반투명 — 상태 변화가 있으면 밝게 복귀하고 5초 타이머를 다시 시작
         if (resetIdle) idleDimmed = false
@@ -3055,6 +3443,13 @@ class DynamicIslandService : Service() {
                     notifCollapsed = true
                     applyMode()
                 } else {
+                    // v1.3.8: 알림을 눌러 앱을 열면 peek 종료
+                    if (prefs.autoPeekEnabled) {
+                        handler.removeCallbacks(peekEndRunnable)
+                        peekTimerScheduled = false
+                        peekActive = false
+                        peekHeld = false
+                    }
                     dismissNotification()
                     launchPendingIntent(n?.pendingIntent)
                 }
@@ -3188,9 +3583,20 @@ class DynamicIslandService : Service() {
     // ------------------------------------------------------------- charging flow
 
     private fun onBatteryEvent(level: Int, charging: Boolean, action: String?) {
-        val turnedOn = charging && !lastCharging
+        val wasCharging = lastCharging
+        val prevLevel = lastBatteryLevel
+        val turnedOn = charging && !wasCharging
         lastCharging = charging
         if (level in 1..100) lastBatteryLevel = level
+
+        // v1.3.8: 충전 세션 flag — 충전 해제 시 완충 알림 flag 리셋
+        if (!charging) fullChargeNotified = false
+
+        // v1.3.8: Auto-Peek 충전 감지 모드
+        if (prefs.autoPeekEnabled) {
+            onBatteryEventAutoPeek(level, charging, wasCharging, prevLevel, action)
+            return
+        }
 
         // v1.3.0: 저전력(20% 이하) 경고 바
         if (charging || level > 20) {
@@ -3241,6 +3647,87 @@ class DynamicIslandService : Service() {
         }
     }
 
+    /**
+     * v1.3.8: Auto-Peek 모드 충전 감지.
+     *  - 꽂을 때 · 10% 단위(10..90) · 완충 기준(기본 95%) 첫 도달 → N초 peek
+     *  - 비충전 ≤20% → max(8, N+3)초 peek (1회성)
+     *  - auto_peek_charge_events OFF 면 충전 알약·저전력 표시를 하지 않음
+     */
+    private fun onBatteryEventAutoPeek(
+        level: Int,
+        charging: Boolean,
+        wasCharging: Boolean,
+        prevLevel: Int,
+        action: String?
+    ) {
+        val eventsOn = prefs.autoPeekChargeEvents
+        val ev = if (eventsOn) AutoPeekBook.chargeEvents(
+            wasCharging = wasCharging,
+            charging = charging,
+            prevLevel = prevLevel,
+            newLevel = level,
+            fullPct = prefs.fullChargePct,
+            fullNotified = fullChargeNotified,
+            lowBatteryNotified = lowBatteryNotified
+        ) else AutoPeekBook.ChargeEvents(false, null, false, false)
+
+        // 저전력 경고 상태 해제 (충전 시작 또는 20% 초과)
+        if (charging || level > 20) {
+            lowBatteryNotified = false
+            if (lowBatteryLevel != null) {
+                lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+                lowBatteryTimeout = null
+                lowBatteryLevel = null
+            }
+        }
+
+        // 충전 해제
+        if (!charging || action == Intent.ACTION_POWER_DISCONNECTED) {
+            if (chargingLevel != null) {
+                chargingTimeout?.let { handler.removeCallbacks(it) }
+                chargingTimeout = null
+                chargingLevel = null
+                batteryExpanded = false
+                stopBolt()
+                chargingPercentAnimator?.cancel()
+                applyMode()
+            }
+            if (!charging) {
+                if (eventsOn && ev.lowBattery) {
+                    lowBatteryNotified = true
+                    lowBatteryLevel = level
+                    batteryExpanded = false
+                    lowBatteryTimeout?.let { handler.removeCallbacks(it) }
+                    lowBatteryTimeout = null
+                    startPeek(AutoPeekBook.lowBatteryDurationMs(prefs.autoPeekTimeoutSec))
+                } else if (lowBatteryLevel != null && level in 1..20 && level != lowBatteryLevel) {
+                    lowBatteryLevel = level
+                    if (rootView != null) applyMode()
+                }
+            }
+            return
+        }
+
+        // 충전 중
+        if (ev.full) fullChargeNotified = true
+        val stepOrFull = ev.step != null || ev.full
+        if (ev.plugged) {
+            showCharging(level)
+        } else if (stepOrFull) {
+            if (chargingLevel == null) {
+                showCharging(level)
+            } else {
+                chargingLevel = level
+                lastCountedLevel = Int.MIN_VALUE
+                startPeek(peekBaseMs())
+            }
+        } else if (chargingLevel != null && level != chargingLevel) {
+            chargingLevel = level
+            lastCountedLevel = Int.MIN_VALUE
+            if (rootView != null) applyMode()
+        }
+    }
+
     private fun showCharging(level: Int) {
         notificationTimeout?.let { handler.removeCallbacks(it) }
         notificationTimeout = null
@@ -3257,6 +3744,12 @@ class DynamicIslandService : Service() {
         lastCountedLevel = Int.MIN_VALUE
         batteryExpanded = false
         chargingTimeout?.let { handler.removeCallbacks(it) }
+        chargingTimeout = null
+        if (prefs.autoPeekEnabled) {
+            // v1.3.8: 3.4초 고정 타이머 대신 peek 만료가 제어
+            startPeek(peekBaseMs())
+            return
+        }
         val r = Runnable {
             chargingTimeout = null
             chargingLevel = null

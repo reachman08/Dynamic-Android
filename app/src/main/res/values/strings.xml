@@ -311,4 +311,26 @@
     <string name="pref_idle_icon_shadow">Drop shadow for bright wallpapers</string>
     <string name="pref_idle_icon_shadow_desc">Adds a subtle dark shadow behind the icon so it stays readable on light wallpapers. Barely visible on dark backgrounds.</string>
     <string name="slider_idle_icon_size">Icon-only size</string>
+
+    <!-- v1.3.8 📡 Smart Detection Sensor (Auto-Peek) -->
+    <string name="section_auto_peek">⑨ 📡 Smart Detection Sensor (Auto-Peek)</string>
+    <string name="auto_peek_hint">Stays hidden normally and pops up only on moments like notifications, app switches, music, charging or timers. While you hold or expand the card it stays, and after you let go it hides silently once the set time passes. Calls never auto-hide for safety, and timers stay visible while “Keep timer visible” is on.</string>
+    <string name="pref_auto_peek_enabled">Smart detection sensor (Auto-Peek)</string>
+    <string name="pref_auto_peek_enabled_desc">On: completely hidden normally and appears for N seconds only on the moments below. Off: returns to the previous always-visible mode.</string>
+    <string name="auto_peek_timeout_label">Show time (N seconds)</string>
+    <string name="value_sec">%1$ds</string>
+    <string name="auto_peek_full_charge_label">Full charge level (%)</string>
+    <string name="pref_auto_peek_app_switch">App switch detection</string>
+    <string name="pref_auto_peek_app_switch_desc">Appears briefly only when you switch to a new app. Video apps stay completely hidden as before. (Requires “Usage access”.)</string>
+    <string name="pref_auto_peek_music">Music event detection</string>
+    <string name="pref_auto_peek_music_desc">Shows only when playback starts or the track changes, and stays hidden while the same song keeps playing.</string>
+    <string name="pref_auto_peek_charge">Charging detection</string>
+    <string name="pref_auto_peek_charge_desc" formatted="false">Shows when you plug in the charger, every 10% step, and at the full charge level. Low battery (20% or below) is shown a bit longer.</string>
+    <string name="pref_auto_peek_timer_always">Keep timer visible</string>
+    <string name="pref_auto_peek_timer_always_desc">While a timer is running it stays visible instead of hiding. Off: appears briefly when it starts, then hides.</string>
+    <string name="pref_auto_peek_wake_zone">Transparent wake zone</string>
+    <string name="pref_auto_peek_wake_zone_desc">Even while hidden, a light tap on the pill spot brings it back for N seconds. The wake area is invisible.</string>
+    <string name="auto_peek_usage_granted">Usage access: granted — app switch detection is active.</string>
+    <string name="auto_peek_usage_needed">Usage access: needed · tap to allow</string>
+    <string name="auto_peek_wake_zone_cd">Wake Dynamic Island</string>
 </resources>

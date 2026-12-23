@@ -311,4 +311,26 @@
     <string name="pref_idle_icon_shadow">明るい背景用の影</string>
     <string name="pref_idle_icon_shadow_desc">明るい壁紙でもアイコンが見えやすいよう、後ろに控えめな黒い影を敷きます。暗い背景ではほとんど見えません。</string>
     <string name="slider_idle_icon_size">アイコン単体サイズ</string>
+
+    <!-- v1.3.8 📡 スマート検知センサー (Auto-Peek) -->
+    <string name="section_auto_peek">⑨ 📡 スマート検知センサー (Auto-Peek)</string>
+    <string name="auto_peek_hint">普段は隠れていて、通知・アプリ切り替え・音楽・充電・タイマーなどの瞬間にだけひょっこり現れます。触っている間やカードを広げている間は消えず、指を離して設定時間が経つと静かに隠れます。通話は安全のため、タイマーは「常に表示」がオンの間は自動で隠しません。</string>
+    <string name="pref_auto_peek_enabled">スマート検知センサー (Auto-Peek)</string>
+    <string name="pref_auto_peek_enabled_desc">オン：普段は完全に隠れ、下の検知の瞬間だけN秒表示。オフ：以前の常時表示に戻ります。</string>
+    <string name="auto_peek_timeout_label">表示時間 (N秒)</string>
+    <string name="value_sec">%1$d秒</string>
+    <string name="auto_peek_full_charge_label">満充電の基準 (%)</string>
+    <string name="pref_auto_peek_app_switch">アプリ切り替え検知</string>
+    <string name="pref_auto_peek_app_switch_desc">新しいアプリに切り替えたときだけ少し表示します。動画アプリは従来どおり完全に隠します。（「使用状況アクセス」が必要）</string>
+    <string name="pref_auto_peek_music">音楽イベント検知</string>
+    <string name="pref_auto_peek_music_desc">再生を始めたときや曲が変わったときだけ表示し、同じ曲を聴いている間は隠しておきます。</string>
+    <string name="pref_auto_peek_charge">充電検知</string>
+    <string name="pref_auto_peek_charge_desc" formatted="false">充電器を挿したとき、10%ごとに上がったとき、満充電の基準に達したときに表示します。20%以下の低残量は少し長く知らせます。</string>
+    <string name="pref_auto_peek_timer_always">タイマーを常に表示</string>
+    <string name="pref_auto_peek_timer_always_desc">タイマー作動中は隠さず表示し続けます。オフにすると開始時に少し表示してから隠します。</string>
+    <string name="pref_auto_peek_wake_zone">透明な呼び出しゾーン</string>
+    <string name="pref_auto_peek_wake_zone_desc">隠れているときもピルの位置を軽くタップすると即座にN秒呼び出します。呼び出しエリアは画面に見えません。</string>
+    <string name="auto_peek_usage_granted">使用状況アクセス：許可済み — アプリ切り替え検知が動作中。</string>
+    <string name="auto_peek_usage_needed">使用状況アクセス：必要 · タップして許可</string>
+    <string name="auto_peek_wake_zone_cd">ダイナミックアイランドを呼び出す</string>
 </resources>

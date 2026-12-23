@@ -142,6 +142,18 @@ class MainActivity : Activity() {
     private lateinit var txtValueNotifWidth: TextView
     private val notifPresetChips = ArrayList<TextView>()
     private val notifPresets = NotifSizePreset.entries.toList()
+    // v1.3.8: 스마트 감지 센서 (Auto-Peek)
+    private lateinit var switchAutoPeek: Switch
+    private lateinit var switchAutoPeekAppSwitch: Switch
+    private lateinit var switchAutoPeekMusic: Switch
+    private lateinit var switchAutoPeekCharge: Switch
+    private lateinit var switchAutoPeekTimerAlways: Switch
+    private lateinit var switchAutoPeekWakeZone: Switch
+    private lateinit var seekAutoPeekTimeout: SeekBar
+    private lateinit var txtValueAutoPeekTimeout: TextView
+    private lateinit var seekAutoPeekFullCharge: SeekBar
+    private lateinit var txtValueAutoPeekFullCharge: TextView
+    private lateinit var txtAutoPeekUsage: TextView
     private var previewScheduled = false
     private val previewRunnable = Runnable {
         previewScheduled = false
@@ -219,6 +231,18 @@ class MainActivity : Activity() {
         txtValueNotifHeight = findViewById(R.id.txtValueNotifHeight)
         seekNotifWidth = findViewById(R.id.seekNotifWidth)
         txtValueNotifWidth = findViewById(R.id.txtValueNotifWidth)
+        // v1.3.8: 스마트 감지 센서 (Auto-Peek)
+        switchAutoPeek = findViewById(R.id.switchAutoPeek)
+        switchAutoPeekAppSwitch = findViewById(R.id.switchAutoPeekAppSwitch)
+        switchAutoPeekMusic = findViewById(R.id.switchAutoPeekMusic)
+        switchAutoPeekCharge = findViewById(R.id.switchAutoPeekCharge)
+        switchAutoPeekTimerAlways = findViewById(R.id.switchAutoPeekTimerAlways)
+        switchAutoPeekWakeZone = findViewById(R.id.switchAutoPeekWakeZone)
+        seekAutoPeekTimeout = findViewById(R.id.seekAutoPeekTimeout)
+        txtValueAutoPeekTimeout = findViewById(R.id.txtValueAutoPeekTimeout)
+        seekAutoPeekFullCharge = findViewById(R.id.seekAutoPeekFullCharge)
+        txtValueAutoPeekFullCharge = findViewById(R.id.txtValueAutoPeekFullCharge)
+        txtAutoPeekUsage = findViewById(R.id.txtAutoPeekUsage)
         btnTestNotification = findViewById(R.id.btnTestNotification)
         btnTestCharging = findViewById(R.id.btnTestCharging)
         btnTestExpand = findViewById(R.id.btnTestExpand)
@@ -273,6 +297,35 @@ class MainActivity : Activity() {
 
         switchHideWhenIdle.setOnCheckedChangeListener { _, isChecked ->
             if (!updatingUi) prefs.hideWhenIdle = isChecked
+        }
+
+        // v1.3.8: 스마트 감지 센서 (Auto-Peek) 스위치들
+        switchAutoPeek.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.autoPeekEnabled = isChecked
+        }
+        switchAutoPeekAppSwitch.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) {
+                prefs.autoPeekOnAppSwitch = isChecked
+                if (isChecked && !hasUsageAccess()) {
+                    Toast.makeText(this, R.string.toast_usage_access_needed, Toast.LENGTH_LONG).show()
+                    openUsageAccessSettings()
+                }
+            }
+        }
+        switchAutoPeekMusic.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.autoPeekMusicEvents = isChecked
+        }
+        switchAutoPeekCharge.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.autoPeekChargeEvents = isChecked
+        }
+        switchAutoPeekTimerAlways.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.autoPeekTimerAlwaysShow = isChecked
+        }
+        switchAutoPeekWakeZone.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.autoPeekWakeZone = isChecked
+        }
+        txtAutoPeekUsage.setOnClickListener {
+            if (!hasUsageAccess()) openUsageAccessSettings()
         }
 
         // v1.1.1: 캡처·녹화에서 아일랜드 가리기(FLAG_SECURE) 스위치
@@ -556,6 +609,22 @@ class MainActivity : Activity() {
             format = { getString(R.string.value_percent, it) },
             onStop = { previewNotifNow() }
         )
+        // v1.3.8: Auto-Peek 노출 시간(3~10초)
+        bindSlider(
+            seekAutoPeekTimeout, txtValueAutoPeekTimeout,
+            AutoPeekBook.MIN_TIMEOUT_SEC, AutoPeekBook.MAX_TIMEOUT_SEC,
+            getter = { prefs.autoPeekTimeoutSec },
+            setter = { prefs.autoPeekTimeoutSec = it },
+            format = { getString(R.string.value_sec, it) }
+        )
+        // v1.3.8: 완충 기준(80~100%, 기본 95%)
+        bindSlider(
+            seekAutoPeekFullCharge, txtValueAutoPeekFullCharge,
+            AutoPeekBook.MIN_FULL_CHARGE_PCT, AutoPeekBook.MAX_FULL_CHARGE_PCT,
+            getter = { prefs.fullChargePct },
+            setter = { prefs.fullChargePct = it },
+            format = { getString(R.string.value_percent, it) }
+        )
     }
 
     // ------------------------------------------------- v1.3.7 알림창 크기 프리셋 · 실시간 미리보기
@@ -719,6 +788,11 @@ class MainActivity : Activity() {
         seekNotifHeight.progress = notifHeight - NotifCardBook.MIN_HEIGHT_DP.toInt()
         txtValueNotifWidth.text = getString(R.string.value_percent, prefs.notifCardWidthPct)
         seekNotifWidth.progress = prefs.notifCardWidthPct - NotifCardBook.MIN_WIDTH_PCT
+        // v1.3.8: Auto-Peek
+        txtValueAutoPeekTimeout.text = getString(R.string.value_sec, prefs.autoPeekTimeoutSec)
+        seekAutoPeekTimeout.progress = prefs.autoPeekTimeoutSec - AutoPeekBook.MIN_TIMEOUT_SEC
+        txtValueAutoPeekFullCharge.text = getString(R.string.value_percent, prefs.fullChargePct)
+        seekAutoPeekFullCharge.progress = prefs.fullChargePct - AutoPeekBook.MIN_FULL_CHARGE_PCT
     }
 
     // ------------------------------------------------- v1.3.6 모양 프리셋 · 확장 애니메이션
@@ -981,6 +1055,13 @@ class MainActivity : Activity() {
         switchCharLowPower.isChecked = prefs.characterLowPower
         switchIdleFrameless.isChecked = prefs.idleFramelessIcon
         switchIdleIconShadow.isChecked = prefs.idleIconShadow
+        // v1.3.8: Auto-Peek
+        switchAutoPeek.isChecked = prefs.autoPeekEnabled
+        switchAutoPeekAppSwitch.isChecked = prefs.autoPeekOnAppSwitch
+        switchAutoPeekMusic.isChecked = prefs.autoPeekMusicEvents
+        switchAutoPeekCharge.isChecked = prefs.autoPeekChargeEvents
+        switchAutoPeekTimerAlways.isChecked = prefs.autoPeekTimerAlwaysShow
+        switchAutoPeekWakeZone.isChecked = prefs.autoPeekWakeZone
         updatingUi = false
 
         updateValueLabels()
@@ -988,10 +1069,23 @@ class MainActivity : Activity() {
         refreshOrientationChips()
         updateManageNotifAppsStatus()
         updateVideoUsageUi()
+        updateAutoPeekUsageUi()
         updateManageVideoAppsStatus()
         refreshPillShapeChips()
         refreshExpandAnimChips()
         refreshNotifPresetChips()
+    }
+
+    /** v1.3.8: Auto-Peek 카드의 '사용 정보 접근' 상태 한 줄 */
+    private fun updateAutoPeekUsageUi() {
+        if (!::txtAutoPeekUsage.isInitialized) return
+        val granted = hasUsageAccess()
+        txtAutoPeekUsage.text = getString(
+            if (granted) R.string.auto_peek_usage_granted else R.string.auto_peek_usage_needed
+        )
+        txtAutoPeekUsage.setTextColor(
+            if (granted) getColor(R.color.accent) else getColor(R.color.text_secondary)
+        )
     }
 
     // ------------------------------------------------- v1.3.2 캐릭터 · 원격 팩 · 앱 업데이트

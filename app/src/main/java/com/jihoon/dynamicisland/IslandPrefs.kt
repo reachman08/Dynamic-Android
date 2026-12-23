@@ -147,6 +147,48 @@ class IslandPrefs(context: Context) {
         get() = NotifCardBook.clampWidthPct(prefs.getInt(KEY_NOTIF_WIDTH, NotifCardBook.DEFAULT_WIDTH_PCT))
         set(value) = prefs.edit().putInt(KEY_NOTIF_WIDTH, NotifCardBook.clampWidthPct(value)).apply()
 
+    // ---------------------------------------------------------------- v1.3.8 스마트 감지 센서 (Auto-Peek)
+
+    /** v1.3.8: 스마트 감지 센서 마스터 스위치 (기본 ON). 평소엔 숨어 있다가 감지 순간에만 N초 등장. */
+    var autoPeekEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PEEK_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PEEK_ENABLED, value).apply()
+
+    /** v1.3.8: Auto-Peek 노출 시간(초) 3~10, 기본 5. */
+    var autoPeekTimeoutSec: Int
+        get() = AutoPeekBook.clampTimeout(prefs.getInt(KEY_AUTO_PEEK_TIMEOUT, AutoPeekBook.DEFAULT_TIMEOUT_SEC))
+        set(value) = prefs.edit().putInt(KEY_AUTO_PEEK_TIMEOUT, AutoPeekBook.clampTimeout(value)).apply()
+
+    /** v1.3.8: 완충 기준 % 80~100, 기본 95 (사용자 휴대폰 완충 기준). */
+    var fullChargePct: Int
+        get() = AutoPeekBook.clampFullChargePct(prefs.getInt(KEY_FULL_CHARGE_PCT, AutoPeekBook.DEFAULT_FULL_CHARGE_PCT))
+        set(value) = prefs.edit().putInt(KEY_FULL_CHARGE_PCT, AutoPeekBook.clampFullChargePct(value)).apply()
+
+    /** v1.3.8: 앱 전환 감지 (기본 ON). 새 앱으로 전환된 순간 N초 등장. */
+    var autoPeekOnAppSwitch: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PEEK_APP_SWITCH, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PEEK_APP_SWITCH, value).apply()
+
+    /** v1.3.8: 음악 감지 (기본 ON). 재생 시작·곡 변경 시에만 N초 등장. */
+    var autoPeekMusicEvents: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PEEK_MUSIC, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PEEK_MUSIC, value).apply()
+
+    /** v1.3.8: 충전 감지 (기본 ON). 꽂기·10% 단위·완충 기준·저전력 경고. */
+    var autoPeekChargeEvents: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PEEK_CHARGE, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PEEK_CHARGE, value).apply()
+
+    /** v1.3.8: 타이머 진행 중 항상 표시 (기본 ON). 끄면 시작 시 N초만 보여 주는 이벤트 방식. */
+    var autoPeekTimerAlwaysShow: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PEEK_TIMER_ALWAYS, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PEEK_TIMER_ALWAYS, value).apply()
+
+    /** v1.3.8: 숨겨져 있을 때 투명 깨우기 영역 탭으로 즉시 소환 (기본 ON). */
+    var autoPeekWakeZone: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_PEEK_WAKE_ZONE, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_PEEK_WAKE_ZONE, value).apply()
+
     /** v1.3.1: 알약·엣지 패널 투명도 % (35~100, 기본 100). */
     var pillAlphaPct: Int
         get() = prefs.getInt(KEY_ALPHA_PCT, DEFAULT_ALPHA_PCT).coerceIn(MIN_ALPHA_PCT, MAX_ALPHA_PCT)
@@ -433,6 +475,16 @@ class IslandPrefs(context: Context) {
         private const val KEY_NOTIF_WIDTH = "notif_card_width_pct"
         const val KEY_NOTIF_HEIGHT_NAME = "notif_card_height_dp"
         const val KEY_NOTIF_WIDTH_NAME = "notif_card_width_pct"
+        // v1.3.8 스마트 감지 센서 (Auto-Peek)
+        private const val KEY_AUTO_PEEK_ENABLED = "auto_peek_enabled"
+        private const val KEY_AUTO_PEEK_TIMEOUT = "auto_peek_timeout_sec"
+        private const val KEY_FULL_CHARGE_PCT = "full_charge_pct"
+        private const val KEY_AUTO_PEEK_APP_SWITCH = "auto_peek_on_app_switch"
+        private const val KEY_AUTO_PEEK_MUSIC = "auto_peek_music_events"
+        private const val KEY_AUTO_PEEK_CHARGE = "auto_peek_charge_events"
+        private const val KEY_AUTO_PEEK_TIMER_ALWAYS = "auto_peek_timer_always_show"
+        private const val KEY_AUTO_PEEK_WAKE_ZONE = "auto_peek_wake_zone"
+        const val KEY_AUTO_PEEK_ENABLED_NAME = "auto_peek_enabled"
         private const val KEY_ALPHA_PCT = "pill_alpha_pct"
         private const val KEY_IDLE_AUTO_DIM = "idle_auto_dim"
         private const val KEY_BORDER_GLOW = "border_glow"
