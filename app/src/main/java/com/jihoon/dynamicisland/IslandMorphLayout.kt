@@ -140,6 +140,86 @@ class IslandMorphLayout @JvmOverloads constructor(
         }
     }
 
+    // ---- v1.3.2 대기 캐릭터 · 상태 점 ----
+    private var charVisible = false
+    private var charId = ""
+    private var charAccent = Color.WHITE
+    private var charAnimEnabled = true
+    private var charSpeed = 1f
+    private var charLowPower = false
+    private var charRemote: RemoteCharacter? = null
+    private var charShowDot = false
+    private var charDotColor = 0xFF4DA3FF.toInt()
+    private var charShownAt = 0L
+    private var charFrameRunning = false
+
+    private val charFrame = object : Runnable {
+        override fun run() {
+            if (!charFrameRunning) return
+            if (!charVisible || !charAnimEnabled || !isAttachedToWindow || !charDrawsCharacter()) {
+                charFrameRunning = false
+                return
+            }
+            invalidate()
+            postDelayed(this, if (charLowPower) 66L else 33L)
+        }
+    }
+
+    private fun charDrawsCharacter(): Boolean =
+        charId.isNotEmpty() && (!charId.equals("PILL", ignoreCase = true) || charRemote != null)
+
+    private fun updateCharLoop() {
+        val should = charVisible && charAnimEnabled && isAttachedToWindow && charDrawsCharacter()
+        if (should && !charFrameRunning) {
+            charFrameRunning = true
+            postDelayed(charFrame, 0L)
+        } else if (!should && charFrameRunning) {
+            charFrameRunning = false
+            removeCallbacks(charFrame)
+        }
+    }
+
+    /**
+     * v1.3.2: 대기(IDLE) 상태 캐릭터를 설정합니다. invalidate() 만 호출하며 requestLayout 은 하지 않습니다.
+     * @param remote 원격 캐릭터(있으면 내장 대신 이 도형들을 그림), 원격 anim 문자열은 remote.anim 사용
+     */
+    @Suppress("LongParameterList")
+    fun setCharacter(
+        visible: Boolean,
+        id: String = "",
+        accent: Int = Color.WHITE,
+        animEnabled: Boolean = true,
+        speed: Float = 1f,
+        lowPower: Boolean = false,
+        remote: RemoteCharacter? = null,
+        showIdleDot: Boolean = false,
+        dotColor: Int = 0xFF4DA3FF.toInt()
+    ) {
+        val idChanged = charId != id || charRemote !== remote
+        if (charVisible == visible && !idChanged && charAccent == accent &&
+            charAnimEnabled == animEnabled && charSpeed == speed && charLowPower == lowPower &&
+            charShowDot == showIdleDot && charDotColor == dotColor
+        ) return
+        val wasVisible = charVisible
+        charVisible = visible
+        charId = id
+        charAccent = accent
+        charAnimEnabled = animEnabled
+        charSpeed = speed
+        charLowPower = lowPower
+        charRemote = remote
+        charShowDot = showIdleDot
+        charDotColor = dotColor
+        if (visible && (!wasVisible || idChanged || !animEnabled)) charShownAt = SystemClock.uptimeMillis()
+        updateCharLoop()
+        invalidate()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateCharLoop()
+    }
+
     /** 현재 실제로 그려질 중심 X. */
     fun effectiveCenterX(): Float = if (centerX.isNaN()) width / 2f else centerX
 
@@ -248,6 +328,8 @@ class IslandMorphLayout @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         stopPulse()
+        charFrameRunning = false
+        removeCallbacks(charFrame)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
@@ -307,6 +389,29 @@ class IslandMorphLayout @JvmOverloads constructor(
         canvas.clipPath(clipPath)
         if (topOffset != 0f) canvas.translate(0f, topOffset)
         super.dispatchDraw(canvas)
+
+        // 2-a) (v1.3.2) 대기 캐릭터 · 상태 점 — 클립 안, 자식 내용 뒤(대기 상태에는 내용이 비어 있음)
+        if (charVisible) {
+            val ccx = pillRect.centerX()
+            val ccy = h / 2f
+            if (!charDrawsCharacter()) {
+                if (charShowDot) {
+                    fillPaint.color = charDotColor
+                    val dotR = (min(w, h) * 0.10f).coerceIn(context.dpF(2.2f), context.dpF(6f))
+                    canvas.drawCircle(ccx, ccy, dotR, fillPaint)
+                }
+            } else {
+                val now = SystemClock.uptimeMillis()
+                val fade = if (charAnimEnabled) ((now - charShownAt) / 220f).coerceIn(0f, 1f) else 1f
+                val box = if (h > w * 1.25f) min(w * 0.82f, h * 0.32f) else min(h * 0.74f, w * 0.32f)
+                val tSec = if (charAnimEnabled) ((now - charShownAt) / 1000f) * charSpeed else 0f
+                val layer = if (fade < 0.995f) {
+                    canvas.saveLayerAlpha(pillRect.left, 0f, pillRect.right, h, (fade * 255f).toInt().coerceIn(0, 255))
+                } else -1
+                IslandCharacterRenderer.draw(canvas, charId, ccx, ccy, box, tSec, charAccent, charRemote)
+                if (layer >= 0) canvas.restoreToCount(layer)
+            }
+        }
 
         // 2-b) (v1.3.0) 체크마크 (완료/인증) — 클립 안에 그립니다.
         if (checkVisible) {

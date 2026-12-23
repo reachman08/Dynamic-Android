@@ -233,6 +233,9 @@ class DynamicIslandService : Service() {
     private var lastRingerMode: Int = -1
     private var lastPowerSave: Boolean? = null
 
+    // v1.3.2: GitHub 원격 캐릭터 팩 (filesDir/characters.json 캐시)
+    private var remotePack: RemoteCharacterManager.RemotePack? = null
+
     // 드래그 상태
     private var draggingNow: Boolean = false
     private var dragTapCancelled: Boolean = false
@@ -348,6 +351,7 @@ class DynamicIslandService : Service() {
 
         createNotificationChannel()
         startForeground(FOREGROUND_NOTIFICATION_ID, buildForegroundNotification())
+        remotePack = RemoteCharacterManager.loadCached(this)
         inflateOverlay()
 
         prefs.registerListener(prefListener)
@@ -373,6 +377,12 @@ class DynamicIslandService : Service() {
         registerSystemListeners()
 
         handler.post { IslandNotificationListener.instance?.refreshNow() }
+    }
+
+    /** v1.3.2: 원격 캐릭터 팩 캐시를 다시 읽고 오버레이에 즉시 반영 (설정에서 업데이트 버튼을 누른 뒤 호출) */
+    fun reloadRemotePack() {
+        remotePack = RemoteCharacterManager.loadCached(this)
+        handler.post { if (rootView != null) applyMode() }
     }
 
     private fun registerSystemListeners() {
@@ -872,6 +882,7 @@ class DynamicIslandService : Service() {
             chargingPercentAnimator?.cancel()
             compactWave?.setPlaying(false)
             vWave?.setPlaying(false)
+            morphView?.setCharacter(false)
             hideOverlay(immediate = screenRecordingActive)
             return
         }
@@ -915,9 +926,26 @@ class DynamicIslandService : Service() {
             }
             Cat.VCOMPACT -> {
                 // v1.3.1: 폭·길이·모서리 둥글기를 사용자 슬라이더 값으로 자유롭게 (이벤트 시 살짝 두꺼워지는 모프 boost 포함)
-                targetW = dpF(verticalBarTargetDp(displayProfile))
-                targetH = edgeBarHeightPx()
-                targetRadius = (targetW / 2f) * cornerScale
+                // v1.3.2: TRANSFER·TIMER 진행 링은 높이도 폭과 같게 정원으로 모핑, SYSTEM_EVENT 체크는 정사각 스쿼클
+                val dW = dpF(verticalBarTargetDp(displayProfile))
+                val circleRing = displayProfile == IslandProfileType.TRANSFER || displayProfile == IslandProfileType.TIMER
+                when {
+                    circleRing -> {
+                        targetW = dW
+                        targetH = dW
+                        targetRadius = (dW / 2f) * cornerScale
+                    }
+                    displayProfile == IslandProfileType.SYSTEM_EVENT -> {
+                        targetW = dW
+                        targetH = dW
+                        targetRadius = (dW * 0.42f) * cornerScale
+                    }
+                    else -> {
+                        targetW = dW
+                        targetH = edgeBarHeightPx()
+                        targetRadius = (targetW / 2f) * cornerScale
+                    }
+                }
             }
             Cat.MEDIA -> {
                 targetW = expandedWidthPx(IslandProfileType.MUSIC)
@@ -956,6 +984,7 @@ class DynamicIslandService : Service() {
 
         configureContent(mode, displayProfile, dual, lowBattery)
         applyDecor(mode, displayProfile, profile, spec, dual, targetCat, lowBattery, expanded)
+        updateIdleCharacter(mode)
 
         if (!visible) {
             currentCat = targetCat
@@ -1143,6 +1172,40 @@ class DynamicIslandService : Service() {
         }
     }
 
+    /** v1.3.2: IDLE 대기 캐릭터/상태 점을 오버레이에 반영. 이벤트 모드에서는 캐릭터를 즉시 숨김. */
+    private fun updateIdleCharacter(mode: Mode) {
+        val mv = morphView ?: return
+        if (mode != Mode.IDLE) {
+            mv.setCharacter(false)
+            return
+        }
+        val requested = prefs.idleCharacter
+        val remote = remotePack?.characters?.firstOrNull { it.id.equals(requested, ignoreCase = true) }
+        val builtin = IslandCharacters.findBuiltin(requested)
+        val id = when {
+            remote != null -> remote.id
+            builtin != null -> builtin.id
+            else -> IslandPrefs.DEFAULT_IDLE_CHARACTER
+        }
+        val accent = IslandCharacterPalette.parseHex(prefs.characterAccentHex, Color.WHITE)
+        val speed = when (prefs.characterSpeed) {
+            0 -> 0.7f
+            2 -> 1.4f
+            else -> 1f
+        }
+        mv.setCharacter(
+            visible = true,
+            id = id,
+            accent = accent,
+            animEnabled = prefs.characterAnim,
+            speed = speed,
+            lowPower = prefs.characterLowPower,
+            remote = remote,
+            showIdleDot = prefs.showIdleDot,
+            dotColor = IslandMorphProfiles.spec(IslandProfileType.IDLE).accent
+        )
+    }
+
     /**
      * 자식 내용 뷰들을 각자의 "최종 목표 크기" 로 한 번만 고정합니다.
      * 애니메이션 중에는 크기를 바꾸지 않으므로 measure/layout 이 반복되지 않습니다.
@@ -1294,6 +1357,7 @@ class DynamicIslandService : Service() {
     private fun edgeAlignForContent(): Int = when (prefs.placement) {
         IslandPrefs.PLACEMENT_EDGE_LEFT -> -1
         IslandPrefs.PLACEMENT_EDGE_RIGHT -> 1
+        IslandPrefs.PLACEMENT_FREE -> expansionAnchor()
         else -> 0
     }
 
@@ -1377,7 +1441,14 @@ class DynamicIslandService : Service() {
                 return CameraCircle(cx, wh / 2f, fallbackDot)
             }
             IslandPrefs.PLACEMENT_FREE -> {
-                val cx = if (stateReserveW > 0.5f) ((ww - stateReserveW) / 2f).coerceAtLeast(fallbackDot / 2f) else ww / 2f
+                val anchorLeft = expansionAnchor() == -1
+                val anchorRight = expansionAnchor() == 1
+                val cx = when {
+                    stateReserveW > 0.5f -> ((ww - stateReserveW) / 2f).coerceAtLeast(fallbackDot / 2f)
+                    anchorLeft -> (compactW / 2f).coerceAtLeast(fallbackDot / 2f)
+                    anchorRight -> (ww - compactW / 2f).coerceAtLeast(fallbackDot / 2f)
+                    else -> ww / 2f
+                }
                 return CameraCircle(cx, wh / 2f, fallbackDot)
             }
         }
@@ -1414,11 +1485,18 @@ class DynamicIslandService : Service() {
     }
 
     /** 현재 모프 알약의 view-local 중심 X. NaN 이면 뷰 가로 중앙. */
-    private fun frameCx(pillW: Float, reserve: Float): Float = when {
-        prefs.placement == IslandPrefs.PLACEMENT_EDGE_LEFT -> pillW / 2f
-        prefs.placement == IslandPrefs.PLACEMENT_EDGE_RIGHT -> windowWidth() - pillW / 2f
-        reserve > 0.5f -> ((windowWidth() - reserve) / 2f).coerceAtLeast(pillW / 2f)
-        else -> Float.NaN
+    private fun frameCx(pillW: Float, reserve: Float): Float {
+        // v1.3.2: 중앙 anchor 는 NaN(창 중앙 = 알약 중심 대칭), 가장자리 anchor 는 해당 변에 고정
+        val leftAnchored = prefs.placement == IslandPrefs.PLACEMENT_EDGE_LEFT ||
+            (prefs.placement == IslandPrefs.PLACEMENT_FREE && expansionAnchor() == -1)
+        val rightAnchored = prefs.placement == IslandPrefs.PLACEMENT_EDGE_RIGHT ||
+            (prefs.placement == IslandPrefs.PLACEMENT_FREE && expansionAnchor() == 1)
+        return when {
+            leftAnchored -> pillW / 2f
+            rightAnchored -> windowWidth() - pillW / 2f
+            reserve > 0.5f -> ((windowWidth() - reserve) / 2f).coerceAtLeast(pillW / 2f)
+            else -> Float.NaN
+        }
     }
 
     /** 숨어 있던 상태에서 현재 앵커의 점이 목표 알약/카드로 피어나는 애니메이션 */
@@ -1624,6 +1702,7 @@ class DynamicIslandService : Service() {
         edgeMorphAnimator?.cancel(); edgeMorphAnimator = null
         v.animate().cancel()
         mv.setBubble(false, 0f, 0f, 0f, 0, -1f)
+        mv.setCharacter(false)
 
         if (immediate) {
             mv.alpha = 1f
@@ -1788,6 +1867,31 @@ class DynamicIslandService : Service() {
         return max(1, h).toFloat()
     }
 
+    /**
+     * v1.3.2: 확장 방향(anchor) 자동 결정.
+     * - 왼쪽 가장자리 근처(posX < 0.30): -1 (LEFT 고정 → 오른쪽으로 펼침)
+     * - 오른쪽 가장자리 근처(posX > 0.70): 1 (RIGHT 고정 → 왼쪽으로 펼침)
+     * - 화면 중앙 영역: 0 (CENTER 고정 → 캐릭터/알약 중심으로 좌·우 대칭 확장)
+     */
+    private fun expansionAnchor(): Int {
+        val r = when (prefs.placement) {
+            IslandPrefs.PLACEMENT_EDGE_LEFT -> 0f
+            IslandPrefs.PLACEMENT_EDGE_RIGHT -> 1f
+            IslandPrefs.PLACEMENT_FREE -> prefs.posXRatio
+            else -> 0.5f
+        }
+        return when {
+            r < 0.30f -> -1
+            r > 0.70f -> 1
+            else -> 0
+        }
+    }
+
+    /** 자유 배치에서 확장 시 고정할 컴팩트 알약/엣지 바의 반폭(px) */
+    private fun compactGlyphHalfW(): Float =
+        if (prefs.isVerticalOrientation) dpF(prefs.edgeWidthDp.toFloat()) / 2f
+        else dpF(prefs.effectivePillWidthDp.toFloat()) / 2f
+
     /** v1.3.0: 배치 모드(카메라/자유/좌우 엣지)에 따라 창의 x, y 를 계산합니다. */
     private fun computeWindowXy(w: Int, h: Int): Pair<Int, Int> {
         val sw = screenWidthPx()
@@ -1805,7 +1909,18 @@ class DynamicIslandService : Service() {
                 y = (prefs.posYRatio * sh).toInt() - h / 2
             }
             IslandPrefs.PLACEMENT_FREE -> {
-                x = (prefs.posXRatio * sw).toInt() - w / 2
+                // v1.3.2: posX 에 따른 확장 anchor — 중앙은 양쪽 대칭, 가장자리 근처는 반대쪽으로만 펼칠 수 있게 고정
+                val cx = prefs.posXRatio * sw
+                val half = compactGlyphHalfW()
+                val safe = dpF(8f).toInt()
+                x = when (expansionAnchor()) {
+                    -1 -> (cx - half).toInt()
+                    1 -> (cx + half - w).toInt()
+                    else -> (cx - w / 2f).toInt()
+                }
+                if (w <= sw - safe * 2) {
+                    x = x.coerceIn(safe, sw - w - safe)
+                }
                 y = (prefs.posYRatio * sh).toInt() - h / 2
             }
             else -> { // CAMERA
@@ -1878,12 +1993,20 @@ class DynamicIslandService : Service() {
             return min(sw - marginPx * 2f - dpF(8f), dpF(EDGE_EXPANDED_MAX_W_DP)).coerceAtLeast(dpF(160f))
         }
         val maxW = if (profile == IslandProfileType.NAVIGATION) 380f else EXPANDED_MAX_WIDTH_DP
-        val base = if (profile == IslandProfileType.MUSIC) {
-            dpF(prefs.effectivePillWidthDp.toFloat())
-        } else {
-            dpF(prefs.effectivePillWidthDp.toFloat())
-        }
-        return min(sw - dpF(EXPANDED_SIDE_MARGIN_DP * 2f), dpF(maxW)).coerceAtLeast(base)
+        val swSafe = sw - dpF(EXPANDED_SIDE_MARGIN_DP * 2f)
+        // v1.3.2: 자유 배치에서는 anchor 쪽으로 펼칠 수 있는 여유 폭 안으로 제한(안전 여백 8dp 확보)
+        val avail = if (prefs.placement == IslandPrefs.PLACEMENT_FREE) {
+            val cx = prefs.posXRatio * sw
+            val half = compactGlyphHalfW()
+            val safe = dpF(8f)
+            when (expansionAnchor()) {
+                -1 -> sw - (cx - half) - safe
+                1 -> (cx + half) - safe
+                else -> swSafe
+            }
+        } else swSafe
+        val base = dpF(prefs.effectivePillWidthDp.toFloat())
+        return min(min(avail, dpF(maxW)), swSafe).coerceAtLeast(min(base, swSafe))
     }
 
     private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
@@ -2122,7 +2245,7 @@ class DynamicIslandService : Service() {
         val wDp = verticalBarTargetDp(profile)
         val slim = wDp < 20f
         val narrow = wDp < 30f
-        vStatusDot?.visibility = View.VISIBLE
+        vStatusDot?.visibility = if (profile == IslandProfileType.IDLE && !prefs.showIdleDot) View.GONE else View.VISIBLE
         vStatusDot?.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(spec.accent)

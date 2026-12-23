@@ -2,11 +2,43 @@
 
 안드로이드 폰 화면에 **다이나믹 아일랜드 스타일 알약**을 띄워, 음악·알림·충전·통화·전송·타이머 같은 상태를 보여 주는 앱입니다.
 **카메라 펀치홀 고정을 탈피해 화면 어디든 자유롭게 배치**할 수 있고, **영상 시청 중에는 자동으로 숨겨** 시야를 가리지 않습니다.
-(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.1** / versionCode 6)
+(패키지 `com.jihoon.dynamicisland` · 지원 Android 13(API 33) 이상 · targetSdk 35 · 현재 버전 **1.3.2** / versionCode 7)
 
 - 최신 APK 바로 받기: [releases/DynamicAndroid-app-debug.apk](https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk)
 - 빌드: GitHub Actions (Java 17 + Gradle 8.10.2) → `gradle assembleDebug` → `app-debug.apk`
 - 다국어: 한국어(`values-ko`), 영어(`values`), 일본어(`values-ja`) — 모든 문자열 키 100% 동기화
+
+---
+
+## v1.3.2 주요 변경 — 대기 캐릭터 16종 · 파란 점 제거 · GitHub 업데이트
+
+### 1) 거슬리는 파란 점 제거 (`show_idle_dot`, 기본 OFF)
+- 대기(IDLE) 상태에서 가운데에 떠 있던 파란 점(`vStatusDot`)은 이제 **기본으로 숨김** — 가로 알약은 순수 블랙, 세로 엣지는 깔끔한 검정 바로 남습니다.
+- 설정 ⑧ 카드의 **대기 상태 점 표시** 스위치를 켜면 예전처럼 점이 보입니다. 이벤트(음악·배터리·전송·타이머·알림) 화면의 점 표시는 그대로 유지됩니다.
+
+### 2) 대기 캐릭터 · 모양 16종 (순수 Canvas 오리지널, 4×4 그리드 미리보기 선택)
+- **PILL**(클래식 알약·순수 블랙), **CAT**, **DOG**, **BUNNY**, **BEAR**, **PANDA**, **OWL**, **PENGUIN**, **BLOB**(젤리), **GHOST**, **ROBOT**, **ALIEN**, **CLOUD**, **STAR**, **MOON**, **HEART** — 외부 리소스·저작권 없는 순수 벡터 드로잉(`IslandCharacters.kt`).
+- 설정 ⑧ 카드에서 각 캐릭터를 **실제 Canvas 미리보기 타일**로 한눈에 보고 터치 한 번으로 선택(선택 타일은 강조 테두리 + 미리보기 애니메이션). 선택 즉시 오버레이에 반영됩니다.
+- 고유 모션: 고양이 귀·수염 까딱, 강아지 처진 귀·코, 토끼 귀 쫑긋, 곰 숨쉬기, 판다 느린 눈감김, 부엉이 눈동자 좌우, 펭귄 뒤뚱, 젤리 말랑, 유령 둥실, 로봇 바이저 스캔, 외계인 더듬이, 구름 떠다님, 별 반짝, 초승달 흔들림, 하트 두근박동 + 공통 숨쉬기·눈 깜빡임.
+- 이벤트(음악·충전·알림 등)가 뜨면 기존 모프 카드/배터리 게이지가 우선하며, 캐릭터는 220ms 페이드로 등장합니다.
+
+### 3) 캐릭터 커스터마이징
+- **색상 8색**: 화이트 `#FFFFFF`, 에메랄드 `#10B981`, 스카이블루 `#4DA3FF`, 핑크 `#EC4899`, 옐로 `#F59E0B`, 민트 `#14B8A6`, 라벤더 `#A78BFA`, 레드 `#FF6B6B` (`character_accent`).
+- **애니메이션 토글** `character_anim`(기본 ON), **속도** 느리게(0.7×)/보통(1×)/빠르게(1.4×), **저전력 15fps** 옵션(`character_low_power`).
+- 성능: 별도 뷰 없이 `IslandMorphLayout.dispatchDraw()` 안에서 직접 드로잉(`requestLayout` 0회). 애니메이션 루프는 IDLE+캐릭터 표시+애니메이션 ON일 때만 30fps(저전력 15fps)로 돌고 이벤트/숨김 시 즉시 중단합니다.
+
+### 4) GitHub 원격 캐릭터 팩 업데이트 (`RemoteCharacterManager.kt`)
+- `releases/characters.json` 에서 새 캐릭터를 받아 `filesDir/characters.json` 에 캐시. ⑧ 카드의 **GitHub에서 캐릭터 업데이트** 버튼 + 팩 버전/시각 표시.
+- 원격 캐릭터는 SVG `pathData` + 간단 도형(`shapes`)로 정의되고 앱 내장 안전 SVG 파서(`SvgPathParser`)로 렌더링 → 내장 캐릭터와 같은 4열 그리드에 합쳐져 선택·색상·애니메이션이 동일하게 동작합니다.
+- 기본 포함 보너스 원격 캐릭터 4종: **COFFEE**(커피잔), **FIRE**(불꽃), **CROWN**(왕관), **MUSIC_NOTE**(음표). 오프라인/오류 시 내장 16종 + 마지막 캐시로 안전 동작.
+
+### 5) GitHub 인앱 앱 업데이트 (`AppUpdateManager.kt`)
+- `releases/update.json`(latestVersionCode·latestVersionName·apkUrl·sha256·releasedAt·notes ko/en/ja)을 확인하고, **다운로드 · 설치** 버튼으로 APK를 받아 SHA-256 검증 후 시스템 설치기에 전달합니다.
+- `REQUEST_INSTALL_PACKAGES` 권한 + 자체 FileProvider(`UpdateFileProvider`, `res/xml/file_paths.xml` 의 `cacheDir/apk/` 만 노출) 사용. 설치 권한이 없으면 설정 화면으로 안내합니다. 앱 시작 시에도 새 버전이 있을 때만 조용히 1회 확인합니다.
+
+### 6) 확장 방향 자동(중앙 대칭) · 세로 엣지 링 정원 모핑
+- 위치 X 비율(posX)에 따라 확장 anchor 자동 결정: `posX < 0.30` 왼쪽 고정(오른쪽으로 펼침) / `posX > 0.70` 오른쪽 고정(왼쪽으로 펼침) / 중앙(0.30~0.70)은 **캐릭터·알약 중심으로 좌우 대칭 확장**(창 x = centerX − 확장폭/2, 좌우 안전 여백 8dp clamp). 세로 엣지 패널을 중앙 근처에 자유 배치한 경우도 동일.
+- 세로 엣지에서 `TRANSFER`/`TIMER` 진행 링은 바깥 컨테이너가 **정원(w = h, radius = w/2)** 으로 모핑해 위아래 빈 공간 없이 딱 맞고, `SYSTEM_EVENT` 완료 체크는 정사각 스쿼클로 정리됩니다.
 
 ---
 
@@ -122,7 +154,7 @@ android-dynamic-island/
 ├─ .github/workflows/build-apk.yml     # GitHub Actions: Java 17 + Gradle 8.10.2 → assembleDebug → APK 업로드
 ├─ build.gradle.kts / settings.gradle.kts / gradle.properties
 └─ app/
-   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.3.1 (versionCode 6)
+   ├─ build.gradle.kts                  # com.jihoon.dynamicisland, minSdk 33, targetSdk 35, versionName 1.3.2 (versionCode 7)
    └─ src/main/
       ├─ AndroidManifest.xml
       ├─ java/com/jihoon/dynamicisland/
@@ -136,11 +168,16 @@ android-dynamic-island/
       │  ├─ WaveformView.kt             # 가로/세로 애니메이션 파형
       │  ├─ BatteryGaugeView.kt         # v1.3.1: 세로 엣지 패널 5칸 배터리 게이지
       │  ├─ BatteryCardView.kt          # v1.3.1: 배터리 터치 확장 카드 (가로 10칸 + % + 상태)
+│  ├─ IslandCharacters.kt         # v1.3.2: 내장 16종 Canvas 캐릭터·8색 팔레트·SVG path 파서·미리보기 뷰
+│  ├─ RemoteCharacterManager.kt   # v1.3.2: GitHub characters.json 원격 캐릭터 팩·캐시
+│  ├─ AppUpdateManager.kt         # v1.3.2: GitHub update.json 인앱 업데이트·APK 다운로드·SHA-256
+│  ├─ UpdateFileProvider.kt       # v1.3.2: 외부 라이브러리 없는 최소 FileProvider (cacheDir/apk/)
       │  ├─ IslandModels.kt             # MediaInfo, NotifInfo, IslandColors, NotifBrand
       │  └─ Utils.kt                    # dp 변환, Drawable→Bitmap
       └─ res/
          ├─ layout/activity_main.xml, island_overlay.xml
          ├─ drawable/… (아이콘·버튼·카드 배경)
+         ├─ xml/file_paths.xml          # v1.3.2: 업데이트 APK 노출 경로
          ├─ values/strings.xml          # 영어(기본)
          ├─ values-ko/strings.xml       # 한국어
          └─ values-ja/strings.xml       # 일본어

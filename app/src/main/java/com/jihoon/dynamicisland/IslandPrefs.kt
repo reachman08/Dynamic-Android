@@ -118,6 +118,38 @@ class IslandPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_BORDER_GLOW, false)
         set(value) = prefs.edit().putBoolean(KEY_BORDER_GLOW, value).apply()
 
+    // ---------------------------------------------------------------- v1.3.2 캐릭터 · 대기 모양
+
+    /** v1.3.2: 대기(IDLE) 상태에서 상태 점 표시 (기본 OFF — 거슬리는 파란 점 제거) */
+    var showIdleDot: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_IDLE_DOT, false)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_IDLE_DOT, value).apply()
+
+    /** v1.3.2: 대기 상태 캐릭터/모양 id (기본 "PILL" = 순수 블랙 미니멀) */
+    var idleCharacter: String
+        get() = prefs.getString(KEY_IDLE_CHARACTER, DEFAULT_IDLE_CHARACTER)?.takeIf { it.isNotBlank() } ?: DEFAULT_IDLE_CHARACTER
+        set(value) = prefs.edit().putString(KEY_IDLE_CHARACTER, value.take(32)).apply()
+
+    /** v1.3.2: 캐릭터 색상 hex (기본 #FFFFFF 화이트) */
+    var characterAccentHex: String
+        get() = prefs.getString(KEY_CHAR_ACCENT, DEFAULT_CHAR_ACCENT)?.takeIf { it.isNotBlank() } ?: DEFAULT_CHAR_ACCENT
+        set(value) = prefs.edit().putString(KEY_CHAR_ACCENT, value).apply()
+
+    /** v1.3.2: 캐릭터 애니메이션 ON/OFF (기본 ON) */
+    var characterAnim: Boolean
+        get() = prefs.getBoolean(KEY_CHAR_ANIM, true)
+        set(value) = prefs.edit().putBoolean(KEY_CHAR_ANIM, value).apply()
+
+    /** v1.3.2: 캐릭터 애니메이션 속도 (0 느리게 0.7×, 1 보통 1×, 2 빠르게 1.4×) */
+    var characterSpeed: Int
+        get() = prefs.getInt(KEY_CHAR_SPEED, 1).coerceIn(0, 2)
+        set(value) = prefs.edit().putInt(KEY_CHAR_SPEED, value.coerceIn(0, 2)).apply()
+
+    /** v1.3.2: 캐릭터 저전력 모드 (기본 OFF — ON 이면 30fps 대신 15fps) */
+    var characterLowPower: Boolean
+        get() = prefs.getBoolean(KEY_CHAR_LOW_POWER, false)
+        set(value) = prefs.edit().putBoolean(KEY_CHAR_LOW_POWER, value).apply()
+
     // ---------------------------------------------------------------- v1.3.1 내 프리셋 슬롯 1·2
 
     private fun slotPrefix(slot: Int): String = "slot${slot.coerceIn(1, 2)}_"
@@ -142,6 +174,8 @@ class IslandPrefs(context: Context) {
             .putInt(p + "pill_scale", pillScalePct)
             .putInt(p + "offset_x", offsetXDp)
             .putInt(p + "offset_y", offsetYDp)
+            .putString(p + "idle_character", idleCharacter)
+            .putString(p + "char_accent", characterAccentHex)
             .apply()
     }
 
@@ -163,6 +197,8 @@ class IslandPrefs(context: Context) {
             .putInt(KEY_PILL_SCALE, prefs.getInt(p + "pill_scale", pillScalePct).coerceIn(MIN_PILL_SCALE, MAX_PILL_SCALE))
             .putInt(KEY_OFFSET_X, prefs.getInt(p + "offset_x", offsetXDp).coerceIn(MIN_OFFSET_X, MAX_OFFSET_X))
             .putInt(KEY_OFFSET_Y, prefs.getInt(p + "offset_y", offsetYDp).coerceIn(MIN_OFFSET_Y, MAX_OFFSET_Y))
+            .putString(KEY_IDLE_CHARACTER, prefs.getString(p + "idle_character", idleCharacter) ?: idleCharacter)
+            .putString(KEY_CHAR_ACCENT, prefs.getString(p + "char_accent", characterAccentHex) ?: characterAccentHex)
             .apply()
         return true
     }
@@ -271,6 +307,15 @@ class IslandPrefs(context: Context) {
         private const val KEY_ALPHA_PCT = "pill_alpha_pct"
         private const val KEY_IDLE_AUTO_DIM = "idle_auto_dim"
         private const val KEY_BORDER_GLOW = "border_glow"
+        // v1.3.2
+        private const val KEY_SHOW_IDLE_DOT = "show_idle_dot"
+        private const val KEY_IDLE_CHARACTER = "idle_character"
+        private const val KEY_CHAR_ACCENT = "character_accent"
+        private const val KEY_CHAR_ANIM = "character_anim"
+        private const val KEY_CHAR_SPEED = "character_speed"
+        private const val KEY_CHAR_LOW_POWER = "character_low_power"
+        const val DEFAULT_IDLE_CHARACTER = "PILL"
+        const val DEFAULT_CHAR_ACCENT = "#FFFFFF"
 
         const val PLACEMENT_CAMERA = 0
         const val PLACEMENT_FREE = 1

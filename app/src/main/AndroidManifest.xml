@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- 알림 표시 (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v1.3.2: GitHub 원격 캐릭터 팩 / 앱 업데이트 확인용 네트워크 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- v1.3.2: 인앱 업데이트 APK 설치 요청 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ 패키지 가시성: 앱 아이콘/이름을 읽어 알림 배지에 표시 -->
     <queries>
@@ -23,6 +27,17 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.DynamicIsland">
+
+        <!-- v1.3.2: 인앱 업데이트로 받은 APK 를 시스템 설치기에 안전하게 전달하는 FileProvider -->
+        <provider
+            android:name=".UpdateFileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <activity
             android:name=".MainActivity"

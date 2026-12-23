@@ -1,0 +1,10 @@
+{
+  "latestVersionCode": 7,
+  "latestVersionName": "1.3.2",
+  "apkUrl": "https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk",
+  "sha256": "ca9259fc65ca37788efa52fc6437a003e8dd0211d638f44eecfe75d8269b94ed",
+  "releasedAt": "2026-12-23T13:48:00+09:00",
+  "notes_ko": "① 대기 중 거슬리던 파란 점 제거(대기 상태 점 표시 토글, 기본 OFF)\n② 대기 캐릭터 16종(4열 그리드 미리보기 터치 선택) — 고양이·강아지·토끼·곰·판다·부엉이·펭귄·젤리·유령·로봇·외계인·구름·별·초승달·하트·클래식 알약\n③ 캐릭터 색상 8색 · 애니메이션 ON/OFF · 속도 3단계 · 저전력(15fps)\n④ GitHub 원격 캐릭터 팩 업데이트(보너스 커피잔·불꽃·왕관·음표) + 오프라인 캐시\n⑤ GitHub 인앱 앱 업데이트(업데이트 확인 → 다운로드 → 바로 설치)\n⑥ 가운데 배치 시 알림·카드가 캐릭터 중심으로 좌우 대칭 확장, 가장자리 근처는 반대쪽으로만 펼침\n⑦ 세로 엣지 TRANSFER·TIMER 진행 링이 정원에 딱 맞게 모핑(완료 체크는 정사각 스쿼클)",
+  "notes_en": "1) Removed the annoying blue idle dot (Show idle status dot toggle, off by default)\n2) 16 idle characters with a 4-column preview grid — cat, puppy, bunny, bear, panda, owl, penguin, jelly, ghost, robot, alien, cloud, star, moon, heart, classic pill\n3) 8 character colors, animation on/off, 3 speeds, low-power 15 fps\n4) GitHub remote character pack update (bonus coffee, flame, crown, music note) with offline cache\n5) In-app GitHub app update (check → download → install)\n6) Expanded cards open symmetrically around the character when placed near the center; near an edge they grow inward\n7) Vertical edge TRANSFER/TIMER rings morph into a true circle (done check into a squircle)",
+  "notes_ja": "① 待機中の気になる青いドットを廃止（待機ドット表示トグル、初期値オフ）\n② 待機キャラクター16種（4列グリッドのプレビューをタップ選択）— ねこ・いぬ・うさぎ・くま・パンダ・ふくろう・ペンギン・ゼリー・おばけ・ロボット・宇宙人・くも・ほし・みかづき・ハート・クラシックピル\n③ キャラクターの色8色・アニメーションON/OFF・速度3段階・省電力(15fps)\n④ GitHubリモートキャラクターパック更新（ボーナス：コーヒー・炎・王冠・音符）＋オフラインキャッシュ\n⑤ GitHubアプリ内アップデート（確認→ダウンロード→そのままインストール）\n⑥ 中央配置では通知・カードがキャラクター中心に左右対称に展開、端の近くでは内側へ片側展開\n⑦ 縦エッジのTRANSFER・TIMERリングが正円にぴったりモーフ（完了チェックは角丸スクワークル）"
+}

@@ -94,8 +94,28 @@ class MainActivity : Activity() {
     private lateinit var txtManageNotifAppsStatus: TextView
     private lateinit var presetRow: LinearLayout
     private lateinit var orientationRow: LinearLayout
+    private lateinit var charGrid: LinearLayout
+    private lateinit var charColorRow: LinearLayout
+    private lateinit var charSpeedRow: LinearLayout
+    private lateinit var switchCharAnim: Switch
+    private lateinit var switchShowIdleDot: Switch
+    private lateinit var switchCharLowPower: Switch
+    private lateinit var txtRemotePackStatus: TextView
+    private lateinit var btnCharUpdate: TextView
+    private lateinit var txtUpdateCurrent: TextView
+    private lateinit var txtUpdateStatus: TextView
+    private lateinit var txtUpdateNotes: TextView
+    private lateinit var btnUpdateCheck: TextView
+    private lateinit var btnUpdateInstall: TextView
     private val presetChips = ArrayList<TextView>()
     private val orientationChips = ArrayList<TextView>()
+
+    // v1.3.2: 원격 캐릭터 팩 · 인앱 업데이트 상태
+    private var remotePack: RemoteCharacterManager.RemotePack? = null
+    private var pendingUpdate: UpdateInfo? = null
+    private var updateBusy = false
+    private var updateSilentChecked = false
+    private var updateDownloadedFile: java.io.File? = null
 
     private var updatingUi = false
 
@@ -150,6 +170,19 @@ class MainActivity : Activity() {
         txtManageNotifAppsStatus = findViewById(R.id.txtManageNotifAppsStatus)
         presetRow = findViewById(R.id.presetRow)
         orientationRow = findViewById(R.id.orientationRow)
+        charGrid = findViewById(R.id.charGrid)
+        charColorRow = findViewById(R.id.charColorRow)
+        charSpeedRow = findViewById(R.id.charSpeedRow)
+        switchCharAnim = findViewById(R.id.switchCharAnim)
+        switchShowIdleDot = findViewById(R.id.switchShowIdleDot)
+        switchCharLowPower = findViewById(R.id.switchCharLowPower)
+        txtRemotePackStatus = findViewById(R.id.txtRemotePackStatus)
+        btnCharUpdate = findViewById(R.id.btnCharUpdate)
+        txtUpdateCurrent = findViewById(R.id.txtUpdateCurrent)
+        txtUpdateStatus = findViewById(R.id.txtUpdateStatus)
+        txtUpdateNotes = findViewById(R.id.txtUpdateNotes)
+        btnUpdateCheck = findViewById(R.id.btnUpdateCheck)
+        btnUpdateInstall = findViewById(R.id.btnUpdateInstall)
 
         btnToggle.setOnClickListener {
             if (DynamicIslandService.isRunning) stopIsland() else startIsland()
@@ -228,11 +261,40 @@ class MainActivity : Activity() {
         btnTestProfiles.setOnClickListener {
             sendTest(DynamicIslandService.ACTION_TEST_PROFILE)
         }
+
+        // v1.3.2: ⑧ 캐릭터 · 대기 모양 + GitHub 원격 캐릭터 팩
+        switchCharAnim.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) {
+                prefs.characterAnim = isChecked
+                buildCharacterGrid()
+            }
+        }
+        switchShowIdleDot.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.showIdleDot = isChecked
+        }
+        switchCharLowPower.setOnCheckedChangeListener { _, isChecked ->
+            if (!updatingUi) prefs.characterLowPower = isChecked
+        }
+        btnCharUpdate.setOnClickListener { fetchRemoteCharacters() }
+
+        // v1.3.2: GitHub 인앱 앱 업데이트
+        btnUpdateCheck.setOnClickListener { checkForUpdate(silent = false) }
+        btnUpdateInstall.setOnClickListener { onUpdateInstallClicked() }
+        remotePack = RemoteCharacterManager.loadCached(this)
+        buildCharacterUi()
+        refreshUpdateUi()
     }
 
     override fun onResume() {
         super.onResume()
         refreshUi()
+        remotePack = RemoteCharacterManager.loadCached(this)
+        buildCharacterUi()
+        refreshUpdateUi()
+        if (!updateSilentChecked) {
+            updateSilentChecked = true
+            checkForUpdate(silent = true)
+        }
     }
 
     override fun onDestroy() {
@@ -578,12 +640,289 @@ class MainActivity : Activity() {
         switchVideoHideNotifications.isChecked = prefs.videoHideNotifications
         switchIdleAutoDim.isChecked = prefs.idleAutoDim
         switchBorderGlow.isChecked = prefs.borderGlow
+        switchCharAnim.isChecked = prefs.characterAnim
+        switchShowIdleDot.isChecked = prefs.showIdleDot
+        switchCharLowPower.isChecked = prefs.characterLowPower
         updatingUi = false
 
         updateValueLabels()
         refreshPresetChips()
         refreshOrientationChips()
         updateManageNotifAppsStatus()
+    }
+
+    // ------------------------------------------------- v1.3.2 캐릭터 · 원격 팩 · 앱 업데이트
+
+    private data class CharEntry(val id: String, val label: String, val remote: RemoteCharacter?)
+
+    private fun charLang(): String = resources.configuration.locales[0].language.ifBlank { "en" }
+
+    private fun speedFactor(): Float = when (prefs.characterSpeed) {
+        0 -> 0.7f
+        2 -> 1.4f
+        else -> 1f
+    }
+
+    private fun withAlphaInt(color: Int, alpha: Float): Int =
+        (color and 0x00FFFFFF) or ((alpha.coerceIn(0f, 1f) * 255f).toInt() shl 24)
+
+    private fun allCharacterEntries(): List<CharEntry> {
+        val lang = charLang()
+        val out = ArrayList<CharEntry>()
+        for (b in IslandCharacters.builtin) out.add(CharEntry(b.id, getString(b.nameRes), null))
+        remotePack?.characters?.forEach { rc -> out.add(CharEntry(rc.id, rc.localizedName(lang), rc)) }
+        return out
+    }
+
+    private fun buildCharacterUi() {
+        buildCharacterGrid()
+        buildColorRow()
+        buildSpeedRow()
+        refreshCharacterUi()
+    }
+
+    private fun buildCharacterGrid() {
+        charGrid.removeAllViews()
+        val entries = allCharacterEntries()
+        val accent = IslandCharacterPalette.parseHex(prefs.characterAccentHex)
+        val selectedId = prefs.idleCharacter
+        val cols = 4
+        var idx = 0
+        var rowIndex = 0
+        while (idx < entries.size) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = if (rowIndex == 0) 0 else dp(6) }
+            }
+            for (c in 0 until cols) {
+                if (idx < entries.size) {
+                    val e = entries[idx]
+                    row.addView(makeCharacterTile(e, accent, e.id.equals(selectedId, ignoreCase = true)))
+                    idx++
+                } else {
+                    row.addView(View(this).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, dp(1), 1f).apply {
+                            marginStart = dp(3); marginEnd = dp(3)
+                        }
+                    })
+                }
+            }
+            charGrid.addView(row)
+            rowIndex++
+        }
+    }
+
+    private fun makeCharacterTile(entry: CharEntry, accent: Int, selected: Boolean): View {
+        val tile = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(3); marginEnd = dp(3)
+            }
+            isClickable = true
+            isFocusable = true
+            background = GradientDrawable().apply {
+                cornerRadius = dpF(14f)
+                if (selected) {
+                    setColor(withAlphaInt(accent, 0.16f))
+                    setStroke(dp(2), accent)
+                } else {
+                    setColor(getColor(R.color.row))
+                    setStroke(dp(1), getColor(R.color.row_stroke))
+                }
+            }
+            setOnClickListener { selectCharacter(entry) }
+        }
+        val preview = CharacterPreviewView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            setCharacter(entry.id, accent, entry.remote, selected, prefs.characterAnim, speedFactor())
+        }
+        val name = TextView(this).apply {
+            text = entry.label
+            textSize = 10f
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(if (selected) accent else getColor(R.color.text_secondary))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        tile.addView(preview)
+        tile.addView(name)
+        return tile
+    }
+
+    private fun selectCharacter(entry: CharEntry) {
+        prefs.idleCharacter = entry.id
+        buildCharacterGrid()
+        Toast.makeText(this, getString(R.string.toast_char_selected, entry.label), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun buildColorRow() {
+        charColorRow.removeAllViews()
+        val selected = prefs.characterAccentHex
+        IslandCharacterPalette.entries.forEach { entry ->
+            val color = IslandCharacterPalette.parseHex(entry.hex)
+            val isSel = entry.hex.equals(selected, ignoreCase = true)
+            val dot = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                    marginStart = dp(2); marginEnd = dp(2)
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(color)
+                    if (isSel) setStroke(dp(2), Color.WHITE) else setStroke(dp(1), 0x33FFFFFF)
+                }
+                contentDescription = getString(entry.nameRes)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    prefs.characterAccentHex = entry.hex
+                    buildCharacterUi()
+                }
+            }
+            charColorRow.addView(dot)
+        }
+    }
+
+    private fun buildSpeedRow() {
+        charSpeedRow.removeAllViews()
+        val labels = listOf(R.string.char_speed_slow, R.string.char_speed_normal, R.string.char_speed_fast)
+        val sel = prefs.characterSpeed
+        labels.forEachIndexed { i, res ->
+            val chip = makeChip(getString(res), i == sel)
+            chip.layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) }
+            chip.setOnClickListener {
+                prefs.characterSpeed = i
+                buildSpeedRow()
+                buildCharacterGrid()
+            }
+            charSpeedRow.addView(chip)
+        }
+    }
+
+    private fun refreshCharacterUi() {
+        updatingUi = true
+        switchCharAnim.isChecked = prefs.characterAnim
+        switchShowIdleDot.isChecked = prefs.showIdleDot
+        switchCharLowPower.isChecked = prefs.characterLowPower
+        updatingUi = false
+        val rp = remotePack
+        txtRemotePackStatus.text = if (rp != null) {
+            getString(R.string.char_remote_status, rp.version, rp.updatedAt, rp.characters.size)
+        } else {
+            getString(R.string.char_remote_none)
+        }
+    }
+
+    private fun fetchRemoteCharacters() {
+        btnCharUpdate.isEnabled = false
+        btnCharUpdate.alpha = 0.5f
+        txtRemotePackStatus.text = getString(R.string.char_remote_updating)
+        RemoteCharacterManager.fetch(this) { pack, err ->
+            btnCharUpdate.isEnabled = true
+            btnCharUpdate.alpha = 1f
+            if (pack != null) {
+                remotePack = pack
+                buildCharacterUi()
+                DynamicIslandService.instance?.reloadRemotePack()
+                Toast.makeText(this, getString(R.string.toast_char_updated, pack.characters.size), Toast.LENGTH_SHORT).show()
+            } else {
+                refreshCharacterUi()
+                Toast.makeText(this, getString(R.string.toast_char_update_failed, err ?: "?"), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // ------------------------------------------------- v1.3.2 GitHub 인앱 앱 업데이트
+
+    private fun refreshUpdateUi() {
+        txtUpdateCurrent.text = getString(
+            R.string.update_current_version,
+            AppUpdateManager.currentVersionName(this),
+            AppUpdateManager.currentVersionCode(this)
+        )
+    }
+
+    private fun checkForUpdate(silent: Boolean) {
+        if (updateBusy) return
+        updateBusy = true
+        btnUpdateCheck.isEnabled = false
+        btnUpdateCheck.alpha = 0.5f
+        if (!silent) txtUpdateStatus.text = getString(R.string.update_checking)
+        AppUpdateManager.check { info, err ->
+            updateBusy = false
+            btnUpdateCheck.isEnabled = true
+            btnUpdateCheck.alpha = 1f
+            if (info == null) {
+                if (!silent) txtUpdateStatus.text = getString(R.string.update_check_failed, err ?: "?")
+                return@check
+            }
+            if (AppUpdateManager.isNewer(this, info)) {
+                pendingUpdate = info
+                txtUpdateStatus.text = getString(R.string.update_available, info.latestVersionName, info.latestVersionCode)
+                txtUpdateNotes.text = info.notes(charLang())
+                txtUpdateNotes.visibility = View.VISIBLE
+                btnUpdateInstall.visibility = View.VISIBLE
+                btnUpdateInstall.text = getString(R.string.btn_update_install)
+            } else if (!silent) {
+                pendingUpdate = null
+                txtUpdateStatus.text = getString(R.string.update_latest)
+                txtUpdateNotes.visibility = View.GONE
+                btnUpdateInstall.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun onUpdateInstallClicked() {
+        val info = pendingUpdate ?: return
+        val cached = updateDownloadedFile?.takeIf { it.exists() }
+            ?: AppUpdateManager.apkFile(this).takeIf { f ->
+                f.exists() && f.length() > 100_000L &&
+                    (info.sha256.length != 64 || AppUpdateManager.sha256(f).equals(info.sha256, ignoreCase = true))
+            }
+        if (cached != null) {
+            updateDownloadedFile = cached
+            if (!AppUpdateManager.install(this, cached)) {
+                txtUpdateStatus.text = getString(R.string.update_need_install_permission)
+            }
+            return
+        }
+        if (updateBusy) return
+        updateBusy = true
+        btnUpdateInstall.isEnabled = false
+        btnUpdateInstall.alpha = 0.5f
+        btnUpdateCheck.isEnabled = false
+        txtUpdateStatus.text = getString(R.string.update_downloading, 0)
+        AppUpdateManager.download(
+            this,
+            info,
+            onProgress = { pct ->
+                txtUpdateStatus.text = getString(R.string.update_downloading, pct)
+            },
+            onDone = { file, err ->
+                updateBusy = false
+                btnUpdateInstall.isEnabled = true
+                btnUpdateInstall.alpha = 1f
+                btnUpdateCheck.isEnabled = true
+                if (file == null) {
+                    txtUpdateStatus.text = getString(R.string.update_download_failed, err ?: "?")
+                    return@download
+                }
+                updateDownloadedFile = file
+                txtUpdateStatus.text = getString(R.string.update_downloaded)
+                btnUpdateInstall.text = getString(R.string.btn_update_install_now)
+                if (!AppUpdateManager.install(this, file)) {
+                    txtUpdateStatus.text = getString(R.string.update_need_install_permission)
+                }
+            }
+        )
     }
 
     private fun updatePermissionText(view: TextView, granted: Boolean) {
