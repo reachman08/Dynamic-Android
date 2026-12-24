@@ -30,8 +30,12 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.format.DateFormat
+import android.text.style.RelativeSizeSpan
 import android.util.Log
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -1736,6 +1740,9 @@ class DynamicIslandService : Service() {
             glowAlpha *= 0.7f
         }
 
+        // v1.3.12: 세로 엣지 원형 이벤트 링(전송 50%·타이머)은 42~48dp 박스에 비례한 3.2~3.5dp 두께
+        val vEventRing = targetCat == Cat.VCOMPACT &&
+            (resolvedProfile == IslandProfileType.TRANSFER || resolvedProfile == IslandProfileType.TIMER)
         mv.setDecor(
             glowColor = if (resolvedProfile == IslandProfileType.TRANSFER && transferDone) {
                 IslandMorphProfiles.spec(IslandProfileType.SYSTEM_EVENT).accent
@@ -1744,7 +1751,11 @@ class DynamicIslandService : Service() {
             glowPulse = glowPulse,
             ringProgress = ringProgress,
             ringColor = ringColor,
-            ringStrokeDp = if (targetCat == Cat.VCOMPACT) 2f else 3f,
+            ringStrokeDp = when {
+                vEventRing -> EdgeEventSizeBook.ringStrokeDp(verticalBarTargetDp(resolvedProfile))
+                targetCat == Cat.VCOMPACT -> 2f
+                else -> 3f
+            },
             checkVisible = showCheck,
             checkColor = IslandMorphProfiles.spec(IslandProfileType.SYSTEM_EVENT).accent,
             borderGlow = prefs.borderGlow,
@@ -3129,7 +3140,8 @@ class DynamicIslandService : Service() {
         vBolt?.visibility = View.GONE
         vPercent?.visibility = View.GONE
         vPlay?.visibility = View.GONE
-        vPercent?.textSize = if (narrow) 7.5f else 9f
+        // v1.3.12: 이벤트 박스(42~48dp)는 박스에 비례한 9.5~11dp 라벨 — 시스템 글꼴 배율과 무관하게 원 안에 꼭 맞춤
+        setVerticalPercentSize(if (narrow) 7.5f else EdgeEventSizeBook.labelTextSp(wDp))
         if (mode == Mode.HIDDEN) return
 
         when (profile) {
@@ -3150,8 +3162,8 @@ class DynamicIslandService : Service() {
                 vBattery?.visibility = View.VISIBLE
                 vBattery?.setBattery(level, charging = !lowBattery)
                 vPercent?.visibility = View.VISIBLE
-                vPercent?.textSize = if (narrow) 7.5f else 9f
-                vPercent?.text = edgePercentText(level, narrow)
+                setVerticalPercentSize(if (narrow) 7.5f else EdgeEventSizeBook.labelTextSp(wDp))
+                vPercent?.text = edgePercentLabel(level, narrow)
                 vPercent?.setTextColor(if (lowBattery) BatteryGaugeView.COLOR_LOW else 0xFFF2F5F7.toInt())
             }
             IslandProfileType.TRANSFER -> {
@@ -3164,8 +3176,8 @@ class DynamicIslandService : Service() {
                     // 정원 링이 진행률을 보여 주므로 상태점은 숨기고 숫자만 깔끔하게
                     vStatusDot?.visibility = View.GONE
                     vPercent?.visibility = View.VISIBLE
-                    vPercent?.textSize = if (narrow) 7.5f else 9f
-                    vPercent?.text = edgePercentText(notification?.progress?.coerceIn(0, 100) ?: 0, narrow)
+                    setVerticalPercentSize(if (narrow) 7.5f else EdgeEventSizeBook.labelTextSp(wDp))
+                    vPercent?.text = edgePercentLabel(notification?.progress?.coerceIn(0, 100) ?: 0, narrow)
                     vPercent?.setTextColor(spec.accent)
                 }
             }
@@ -3181,7 +3193,7 @@ class DynamicIslandService : Service() {
                 } else {
                     vStatusDot?.visibility = View.GONE
                     vPercent?.visibility = View.VISIBLE
-                    vPercent?.textSize = if (narrow) 7f else 8f
+                    setVerticalPercentSize(if (narrow) 7f else EdgeEventSizeBook.labelTextSp(wDp) * 0.85f)
                     vPercent?.text = notification?.body?.takeIf { it.isNotBlank() } ?: tr(R.string.timer_label)
                     vPercent?.setTextColor(spec.accent)
                 }
@@ -3213,9 +3225,28 @@ class DynamicIslandService : Service() {
         }
     }
 
-    /** v1.3.1: 폭이 좁으면 % 기호를 생략해 엣지 패널 폭 밖으로 텍스트가 튀지 않게 함 */
-    private fun edgePercentText(value: Int, narrow: Boolean): String =
-        if (narrow) value.toString() else "$value%"
+    /** v1.3.12: 세로 엣지 라벨 크기 — dp 고정(시스템 글꼴 배율로 커져 원 밖으로 넘치지 않게) */
+    private fun setVerticalPercentSize(sizeDp: Float) {
+        val tv = vPercent ?: return
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sizeDp)
+    }
+
+    /**
+     * v1.3.12: "50%" 라벨 — 숫자는 또렷하게, "%" 는 0.62배 작게 붙여 계층을 주고
+     * 42~48dp 박스 안에서도 잘리지 않습니다. (30dp 미만의 좁은 엣지 바에서만 % 생략)
+     */
+    private fun edgePercentLabel(value: Int, narrow: Boolean): CharSequence {
+        val plain = EdgeEventSizeBook.percentLabel(value, narrow)
+        if (narrow) return plain
+        val sp = SpannableString(plain)
+        sp.setSpan(
+            RelativeSizeSpan(EdgeEventSizeBook.PERCENT_RELATIVE_SCALE),
+            plain.length - 1,
+            plain.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        return sp
+    }
 
     private fun setCompactIcon(res: Int, color: Int) {
         val art = compactArt ?: return

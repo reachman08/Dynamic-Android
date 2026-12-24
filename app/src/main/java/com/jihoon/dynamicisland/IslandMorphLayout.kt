@@ -590,18 +590,25 @@ class IslandMorphLayout @JvmOverloads constructor(
             }
         }
 
-        // 4) (v1.3.1 / v1.3.9) 진행률 게이지 — 왜곡 없는 두 가지 방식
-        //    · 세로로 긴 엣지 패널(h > w*1.25): min(w,h) 지름의 정사각 정원 링
+        // 4) (v1.3.1 / v1.3.9 / v1.3.12) 진행률 게이지 — 왜곡 없는 두 가지 방식
+        //    · 세로로 긴 엣지 패널(h > w*1.25) 또는 정원 프레임(전송·타이머 44dp 원): min(w,h) 지름의 정사각 정원 링
         //    · 그 외(가로 알약·정사각 스쿼클·말풍선): 프레임 경계 Path 1개를 PathMeasure.getSegment 로 progress 비율만큼
         //    v1.3.9: 진행률이 표시 중이면 외곽 strokePaint 테두리를 겹쳐 그리지 않고(이중 초록 선 0),
         //            같은 프레임 경로 1개 위에 어두운 얇은 트랙 + 선명한 진행률 아크 한 줄만 그립니다.
+        //    v1.3.12: 링을 프레임 가장자리에서 약간 안쪽으로 띄우는 인셋 패딩 + 반투명 트랙(원본 알파 반영).
         val minDim = min(w, h)
         val gaugeShown = ringProgress >= 0f && w > 6f && h > 6f
         val ringSw = ringStrokePx.coerceAtMost(minDim * 0.14f).coerceAtLeast(context.dpF(1.5f))
         if (gaugeShown) {
             val progress = ringProgress.coerceIn(0f, 1f)
-            if (h > w * 1.25f) {
-                val pad = min(context.dpF(2.2f), minDim * 0.09f)
+            val verticalBar = h > w * 1.25f
+            val circularFrame = !bubble && abs(w - h) <= context.dpF(1f) && r >= minDim * 0.45f
+            if (verticalBar || circularFrame) {
+                val pad = if (verticalBar) {
+                    min(context.dpF(2.2f), minDim * 0.09f)
+                } else {
+                    min(context.dpF(2f), minDim * 0.05f)
+                }
                 val inset = ringSw / 2f + pad
                 val d = (minDim - inset * 2f).coerceAtLeast(4f)
                 val ccx = left + w / 2f
@@ -761,8 +768,9 @@ class IslandMorphLayout @JvmOverloads constructor(
     }
 
     private fun withAlpha(color: Int, alpha: Float): Int {
-        val a = (alpha.coerceIn(0f, 1f) * 255f).toInt()
-        return (Color.red(color) shl 16) or (Color.green(color) shl 8) or Color.blue(color) or (a shl 24)
+        // v1.3.12: 원본 색의 알파에 배율을 곱합니다. 예전에는 원본 알파를 버려서
+        // GAUGE_TRACK_COLOR(0x33FFFFFF, 20% 흰색)이 완전 불투명 흰색 링으로 그려졌습니다.
+        return scaleAlpha(color, alpha)
     }
 
     /**

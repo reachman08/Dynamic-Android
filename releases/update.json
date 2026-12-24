@@ -1,10 +1,10 @@
 {
-  "latestVersionCode": 16,
-  "latestVersionName": "1.3.11",
+  "latestVersionCode": 17,
+  "latestVersionName": "1.3.12",
   "apkUrl": "https://github.com/reachman08/Dynamic-Android/raw/main/releases/DynamicAndroid-app-debug.apk",
-  "sha256": "8574a109024ccabcefad788c953e350c16842a1633e4c605b8f016afb89400b6",
-  "releasedAt": "2026-12-24T05:08:00+09:00",
-  "notes_ko": "① 음악 미니플레이어가 실제 플레이어의 현재 곡·재생 상태와 1:1로 동기화돼요 (이전 곡으로 고착되던 문제 수정)\n② 앨범아트 표시 수정 — 세션에 아트가 없으면 알림 큰 아이콘에서 가져와요 (회색 ♪ 수정)\n③ 재생/일시정지·이전/다음 버튼이 정상 작동해요 — 실제 재생 상태로 토글하고, 플레이어가 반응하지 않으면 시스템 미디어 키로 자동 폴백\n④ 배터리 카드 10칸 — 칸 밖으로 번지던 초록 글로우를 없애고 어두운 간격을 또렷하게 (채워진 칸·빈 칸이 선명하게 구분)\n⑤ 화면 왼쪽의 초록 \"50%\" 진행 사각형을 작게 (24~36dp 로 캡) — 예전처럼 슬림하게\n⑥ 기존 기능(LINE 한국어 우선·Auto-Peek·음악 카드·9개 언어·캐릭터팩 v3·인앱 업데이트) 그대로",
-  "notes_en": "1) Music mini-player now stays in sync with the real player's current track and play state (fixes stale track)\n2) Album art fix — falls back to the MediaStyle notification large icon when the session has no artwork (no more grey ♪)\n3) Play/pause, prev and next buttons work — toggles from live state and falls back to system media keys if the session ignores it\n4) Battery card 10 cells — removed glow bleeding outside cells and made dark gaps crisp (filled/empty cells clearly separated)\n5) Green \"50%\" progress square on the left edge is small again (capped 24-36dp)\n6) All existing features kept",
-  "notes_ja": "① 音楽ミニプレーヤーが実際のプレーヤーの現在曲・再生状態と1:1同期（古い曲で固まる不具合を修正）\n② アルバムアート表示を修正 — セッションにアートが無い場合は通知のラージアイコンから取得（灰色の♪を修正）\n③ 再生/一時停止・前へ/次へボタンが正常動作 — ライブ状態でトグルし、反応が無い場合はシステムメディアキーに自動フォールバック\n④ バッテリーカード10マス — マス外へのグローにじみを除去し、暗い隙間をくっきり（充填/空のマスを明確に区別）\n⑤ 画面左の緑「50%」進行スクエアを小さく（24〜36dpにキャップ）— 以前のようにスリムに\n⑥ 既存機能（LINE韓国語優先・Auto-Peek・音楽カード・9言語・キャラクターv3・アプリ内更新）はそのまま"
+  "sha256": "b03880ff56a0fc19610036a5ba429b13fddf4e36e6105c64806f14c6ce4922cf",
+  "releasedAt": "2026-12-24T20:54:00+09:00",
+  "notes_ko": "① 화면 가장자리 초록 진행 원(\"50%\")이 너무 작아 조잡스럽던 것을 적당한 크기로 키웠어요 — 42~48dp (기본 44dp), 36dp(작음)와 56dp(큼)의 중간 균형점\\n② 흰 트랙이 불투명 흰색으로 그려지던 버그를 고쳐 은은한 반투명 트랙으로 — 초록 진행 아크가 또렷하게 보여요\\n③ 링 두께를 원 크기에 맞춰 3.2~3.5dp 로 다듬고, 테두리 안쪽 2dp 여백 + 둥근 끝단으로 깔끔하게\\n④ 숫자 옆 \"%\" 가 사라지지 않고 작게 표시돼요 (50% — 숫자는 10.5sp 굵게, %는 0.62배)\\n⑤ 모든 기존 기능(음악 미니플레이어·배터리 카드·LINE 한국어 우선·Auto-Peek·9개 언어·캐릭터팩 v3·인앱 업데이트) 그대로",
+  "notes_en": "1) The edge green progress circle (\"50%\") was too small and looked cheap — now a balanced 42–48 dp (default 44 dp), the sweet spot between 36 dp (too small) and 56 dp (too big)\\n2) Fixed the track rendering as solid opaque white — it is now a subtle translucent track so the green arc pops\\n3) Ring stroke scales with the circle at 3.2–3.5 dp, with a 2 dp inner inset and rounded caps\\n4) The \"%\" no longer disappears: shows \"50%\" (bold 10.5 sp digits, % at 0.62×)\\n5) All previous features kept (music mini-player, battery card, LINE Korean-first, Auto-Peek, 9 languages, character pack v3, in-app update)",
+  "notes_ja": "① 画面端の緑の進行円（「50%」）が小さく雑に見えていたのを適切なサイズに — 42〜48dp（標準44dp）、36dp（小）と56dp（大）の中間のバランス点\\n② 白いトラックが不透明な白で描かれていた不具合を修正し、控えめな半透明トラックに — 緑の進行アークがくっきり見えます\\n③ リングの太さを円の大きさに合わせ 3.2〜3.5dp に調整、内側に 2dp の余白と丸い端点で端正に\\n④ 「%」が消えずに小さく表示されます（50% — 数字は 10.5sp 太字、「%」は 0.62 倍）\\n⑤ 既存機能（音楽ミニプレーヤー・バッテリーカード・LINE韓国語優先・Auto-Peek・9言語・キャラクターv3・アプリ内更新）はそのまま"
 }
