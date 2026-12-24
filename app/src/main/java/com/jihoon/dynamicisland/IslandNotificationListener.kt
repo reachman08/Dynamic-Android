@@ -233,16 +233,17 @@ class IslandNotificationListener : NotificationListenerService() {
     }
 
     /**
-     * LINE 알림을 한국어 우선 규칙으로 처리합니다.
-     * ① 일본어 알림 → 1500ms 보류(저장만, 아직 표시 안 함)
+     * LINE 알림을 한국어 우선 규칙으로 처리합니다 (v1.3.10 → v1.3.14).
+     * ① 일본어 알림 → 보류 (봇 없는 방 1500ms, 방 제목에 번역봇이 있는 방 3000ms)
      * ② 보류 중 같은 방에 번역봇/한국어 알림 → 타이머 취소, 한국어 즉시 표시
-     * ③ 1500ms 만료 → 보류해 둔 일본어 원문 표시
-     * ④ 한국어가 대기 없이 먼저 와도 항상 즉시 표시 (이미 떠 있는 일본어 알림은 교체됨)
+     * ③ 보류 만료 → 보류해 둔 일본어 원문 표시
+     * ④ 한국어가 대기 없이 먼저 와도 항상 즉시 표시 (이미 떠 있는 일본어 알림은 같은 키로 교체됨)
+     * v1.3.14: 방 제목('ひとみ,LINE韓国語通訳')만으로 TRANSLATION 판정하지 않도록 보낸 사람을 함께 넘긴다.
      */
     private fun dispatchLineNotification(info: NotifInfo, extras: Bundle) {
         val now = SystemClock.uptimeMillis()
         val room = lineRoomOf(extras, info)
-        val kind = LineKoreanBook.classify(info.headline, info.body)
+        val kind = LineKoreanBook.classify(info.headline, info.body, info.sender.ifEmpty { null })
         val decision = lineGate.evaluate(room, info.key, kind, now)
         if (decision.suppress) return
         if (decision.cancelAllPending) cancelPendingLineRunnables()
@@ -261,7 +262,8 @@ class IslandNotificationListener : NotificationListenerService() {
                 }
             }
             pendingLineRunnables[jobKey] = runnable
-            handler.postDelayed(runnable, LineKoreanBook.HOLD_MS)
+            val holdMs = decision.holdMs.takeIf { it > 0L } ?: LineKoreanBook.holdFor(room)
+            handler.postDelayed(runnable, holdMs)
             return
         }
         // 한국어·번역봇·기타 메시지는 대기 없이 즉시 표시 (기존 일본어 알림이 떠 있으면 교체)
@@ -781,15 +783,15 @@ class IslandNotificationListener : NotificationListenerService() {
 
             if (brand != null) {
                 // AI 비서 브랜드 알림은 앱·제목만 짧게 디버그 로그로 남깁니다 (내용은 기록하지 않음).
-                Log.d(TAG, "brand notification: ${brand.name} pkg=$pkg vis=${n.visibility} title=${parsed.first}")
+                Log.d(TAG, "brand notification: ${brand.name} pkg=$pkg vis=${n.visibility} title=${parsed.headline}")
             }
             val icon = loadNotificationIcon(pkg, n)
             val accent = accentForProfile(pkg, n.category, brand, profile)
             val info = NotifInfo(
                 packageName = pkg,
                 appName = appLabelFor(pkg, n.category, brand),
-                headline = parsed.first,
-                body = parsed.second,
+                headline = parsed.headline,
+                body = parsed.body,
                 accentColor = accent,
                 icon = icon,
                 pendingIntent = n.contentIntent,
@@ -799,7 +801,8 @@ class IslandNotificationListener : NotificationListenerService() {
                 profile = profile,
                 progress = progress,
                 sticky = stickyProfile,
-                key = notificationKey(sb)
+                key = notificationKey(sb),
+                sender = parsed.sender
             )
             if (isLine) {
                 dispatchLineNotification(info, extras)
@@ -1067,10 +1070,16 @@ class IslandNotificationListener : NotificationListenerService() {
             emptySet()
         }
 
+    /** v1.3.14: parseText 결과 — 제목·본문에 더해 LINE 번역봇 판별용 보낸 사람까지 */
+    private data class ParsedText(val headline: String, val body: String, val sender: String)
+
     /**
      * 알림에서 보낸 사람(headline)과 내용(body)을 뽑아냅니다.
      * MessagingStyle(EXTRA_MESSAGES, EXTRA_CONVERSATION_TITLE) → EXTRA_TEXT → EXTRA_BIG_TEXT 순서로 읽고
      * 사진/스티커만 보낸 경우에는 기본 안내 문구를 사용합니다.
+     * v1.3.14: LINE 은 MessagingStyle 메시지를 최신부터 거꾸로 읽어(LatestBundledLine) 가장 최신 줄을 고르고,
+     * 일본어 원문 바로 뒤에 번역봇의 한국어 번역이 묶여 들어온 경우에는 한국어 줄을 그대로 고릅니다.
+     * 보낸 사람은 NotifInfo.sender 로 넘겨 classify 가 방 제목 대신 보낸 사람으로 봇을 판별하게 합니다.
      */
     private fun parseText(
         sbn: StatusBarNotification,
@@ -1078,7 +1087,7 @@ class IslandNotificationListener : NotificationListenerService() {
         extras: Bundle,
         isLine: Boolean,
         isKakao: Boolean
-    ): Pair<String, String>? {
+    ): ParsedText? {
         val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim().orEmpty()
         val extraTitle = (extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString())?.trim().orEmpty()
@@ -1095,18 +1104,36 @@ class IslandNotificationListener : NotificationListenerService() {
             null
         }
         if (raw != null && raw.isNotEmpty()) {
-            for (i in raw.indices.reversed()) {
-                val b = raw[i] as? Bundle ?: continue
-                val t = b.getCharSequence("text")?.toString()?.trim().orEmpty()
-                if (t.isEmpty()) continue
-                msgText = t
-                msgSender = senderFromBundle(b)
-                break
-            }
-            if (msgText == null) {
-                // 사진/스티커처럼 텍스트가 비어 있는 마지막 메시지에서 보낸 사람만이라도 읽기
-                val last = raw.lastOrNull() as? Bundle
-                if (last != null) msgSender = senderFromBundle(last)
+            if (isLine) {
+                // v1.3.14: LINE 은 최신 줄을 고른다. 봇 번역이 뒤에 묶여 있으면 그 한국어 줄이 선택된다.
+                val lines = ArrayList<LineKoreanBook.ChatLine>(raw.size)
+                for (b in raw) {
+                    val bb = b as? Bundle ?: continue
+                    val t = bb.getCharSequence("text")?.toString()?.trim().orEmpty()
+                    lines.add(LineKoreanBook.ChatLine(senderFromBundle(bb), t))
+                }
+                val latest = LineKoreanBook.latestBundledLine(lines)
+                if (latest != null) {
+                    msgText = latest.text
+                    msgSender = latest.sender
+                } else {
+                    val last = lines.lastOrNull { it.sender != null }
+                    if (last != null) msgSender = last.sender
+                }
+            } else {
+                for (i in raw.indices.reversed()) {
+                    val b = raw[i] as? Bundle ?: continue
+                    val t = b.getCharSequence("text")?.toString()?.trim().orEmpty()
+                    if (t.isEmpty()) continue
+                    msgText = t
+                    msgSender = senderFromBundle(b)
+                    break
+                }
+                if (msgText == null) {
+                    // 사진/스티커처럼 텍스트가 비어 있는 마지막 메시지에서 보낸 사람만이라도 읽기
+                    val last = raw.lastOrNull() as? Bundle
+                    if (last != null) msgSender = senderFromBundle(last)
+                }
             }
         }
 
@@ -1139,9 +1166,10 @@ class IslandNotificationListener : NotificationListenerService() {
         }
 
         if (headline.isBlank() && finalBody.isBlank()) return null
-        return Pair(
-            headline.ifBlank { getAppLabel(sbn.packageName ?: "") },
-            finalBody
+        return ParsedText(
+            headline = headline.ifBlank { getAppLabel(sbn.packageName ?: "") },
+            body = finalBody,
+            sender = msgSender?.trim().orEmpty()
         )
     }
 

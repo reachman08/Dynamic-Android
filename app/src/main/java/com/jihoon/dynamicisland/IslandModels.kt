@@ -106,5 +106,7 @@ data class NotifInfo(
     val profile: IslandProfileType = IslandProfileType.MESSAGING,
     val progress: Int = -1,
     val sticky: Boolean = false,
-    val key: String = ""
+    val key: String = "",
+    // v1.3.14: MessagingStyle 의 보낸 사람 (LINE 단톡방 번역봇 판별용, 없으면 빈 문자열)
+    val sender: String = ""
 )

@@ -187,4 +187,140 @@ class LineKoreanPriorityTest {
         assertFalse(LineKoreanBook.shouldReplaceWithKorean(LineMessageKind.JAPANESE, LineMessageKind.JAPANESE))
         assertFalse(LineKoreanBook.shouldReplaceWithKorean(LineMessageKind.KOREAN, LineMessageKind.TRANSLATION))
     }
+
+    // ---------- v1.3.14: 단톡방 제목 'ひとみ,LINE韓国語通訳' 버그 수정 ----------
+
+    private val botRoom = "ひとみ,LINE韓国語通訳"
+    private val screenshotBody = "ひとみ: 何もしないでマンションを出た(sweat)(sweat)(swe"
+
+    @Test
+    fun screenshotCase_groupTitleWithBot_japaneseMessageIsJAPANESE() {
+        // 스크린샷 그대로: 방 제목에 LINE韓国語通訳가 있어도 히토미의 일본어 메시지는 JAPANESE
+        assertEquals(LineMessageKind.JAPANESE, LineKoreanBook.classify(botRoom, screenshotBody))
+        assertEquals(LineMessageKind.JAPANESE, LineKoreanBook.classify(botRoom, screenshotBody, "ひとみ"))
+        // 방 제목만으로 TRANSLATION 이 되면 안 된다
+        assertTrue(LineKoreanBook.isTranslationBot(botRoom))
+        assertFalse(LineKoreanBook.isBotOnlyTitle(botRoom))
+        assertTrue(LineKoreanBook.isBotOnlyTitle("LINE韓国語通訳"))
+    }
+
+    @Test
+    fun botRoom_japaneseHeld3000ms_botKoreanCancelsAndShowsImmediately() {
+        val gate = LineKoreanPriorityGate()
+        val key = "jp.naver.line.android|99|"
+        val t0 = 10_000L
+        val kind = LineKoreanBook.classify(botRoom, screenshotBody, "ひとみ")
+        assertEquals(LineMessageKind.JAPANESE, kind)
+        val d1 = gate.evaluate(botRoom, key, kind, t0)
+        assertTrue(d1.hold)
+        assertFalse(d1.suppress)
+        assertEquals(3000L, d1.holdMs)
+        assertEquals(t0 + 3000L, gate.pendingFor(botRoom, key)!!.deadlineAt)
+        // 1500ms(예전 기한)이 지나도 아직 보류 중 — 일본어가 먼저 뜨지 않는다
+        assertNull(gate.onTimeout(botRoom, key, t0 + 1500L))
+        assertNull(gate.onTimeout(botRoom, key, t0 + 2999L))
+
+        // 2초 뒤 번역봇 한국어 도착 → 보류 취소, 한국어 즉시 표시
+        val botKind = LineKoreanBook.classify(botRoom, "LINE韓国語通訳: 아무것도 하지 않고 맨션을 나왔어(sweat)(sweat)")
+        assertEquals(LineMessageKind.TRANSLATION, botKind)
+        val d2 = gate.evaluate(botRoom, key, botKind, t0 + 2000L)
+        assertFalse(d2.hold)
+        assertTrue(d2.cancelAllPending)
+        assertEquals(0, gate.pendingCount())
+        // 옛 타이머가 울려도 보류가 없어 일본어가 표시되지 않는다
+        assertNull(gate.onTimeout(botRoom, key, t0 + 3000L))
+    }
+
+    @Test
+    fun botRoom_noTranslationWithin3000ms_showsJapaneseOriginal() {
+        val gate = LineKoreanPriorityGate()
+        val key = "jp.naver.line.android|99|"
+        val t0 = 20_000L
+        assertTrue(gate.evaluate(botRoom, key, LineMessageKind.JAPANESE, t0).hold)
+        assertNull(gate.onTimeout(botRoom, key, t0 + 2999L))
+        val fired = gate.onTimeout(botRoom, key, t0 + 3000L)
+        assertNotNull(fired)
+        assertEquals(botRoom, fired!!.room)
+    }
+
+    @Test
+    fun koreanAfterJapaneseAlreadyDisplayed_showsImmediatelyAndReplaces() {
+        val gate = LineKoreanPriorityGate()
+        val key = "jp.naver.line.android|99|"
+        val t0 = 30_000L
+        assertTrue(gate.evaluate(botRoom, key, LineMessageKind.JAPANESE, t0).hold)
+        // 3초 만료 → 일본어 원문이 이미 표시됨
+        assertNotNull(gate.onTimeout(botRoom, key, t0 + 3000L))
+        // 조금 늦게 번역봇 한국어 도착 → 보류 없이 즉시 표시(리스너가 같은 키 카드로 교체)
+        val d = gate.evaluate(botRoom, key, LineMessageKind.TRANSLATION, t0 + 5000L)
+        assertFalse(d.hold)
+        assertFalse(d.suppress)
+        assertFalse(d.cancelAllPending)
+        // 한국어 직후 뒤늦은 일본어 메아리는 억제된다
+        val echo = gate.evaluate(botRoom, key, LineMessageKind.JAPANESE, t0 + 5300L)
+        assertTrue(echo.suppress)
+        assertFalse(echo.hold)
+    }
+
+    @Test
+    fun nonBotRoom_keeps1500msHold() {
+        val gate = LineKoreanPriorityGate()
+        val d = gate.evaluate("ひとみ", "jp.naver.line.android|7|", LineMessageKind.JAPANESE, 100L)
+        assertTrue(d.hold)
+        assertEquals(1500L, d.holdMs)
+        assertEquals(100L + 1500L, gate.pendingFor("ひとみ", "jp.naver.line.android|7|")!!.deadlineAt)
+        assertEquals(1500L, LineKoreanBook.holdFor("ひとみ"))
+        assertEquals(3000L, LineKoreanBook.holdFor(botRoom))
+    }
+
+    @Test
+    fun botRoom_classifyEdgeCases() {
+        // 봇의 한국어 번역 (sender 접두가 봇)
+        assertEquals(LineMessageKind.TRANSLATION, LineKoreanBook.classify(botRoom, "LINE韓国語通訳: 아무것도 안 하고 나왔어"))
+        // 보낸 사람 인자를 직접 넘긴 경우
+        assertEquals(LineMessageKind.TRANSLATION, LineKoreanBook.classify(botRoom, "아무것도 안 하고 나왔어", "LINE韓国語通訳"))
+        // 히토미가 한국어를 보낸 경우 — 봇 방이라도 즉시 표시(한국어 우선)
+        val hitomiKr = LineKoreanBook.classify(botRoom, "ひとみ: 안녕하세요")
+        assertTrue(hitomiKr == LineMessageKind.TRANSLATION || hitomiKr == LineMessageKind.KOREAN)
+        assertFalse(hitomiKr == LineMessageKind.JAPANESE)
+        // 봇이 일본어만 보낸 오류문 → 즉시 한국어로 바꾸지 않고 JAPANESE 로 보류 후 표시
+        assertEquals(LineMessageKind.JAPANESE, LineKoreanBook.classify(botRoom, "LINE韓国語通訳: エラーが発生しました"))
+        // 봇 없는 1:1 히토미 방
+        assertEquals(LineMessageKind.JAPANESE, LineKoreanBook.classify("ひとみ", "こんにちは"))
+        assertEquals(LineMessageKind.JAPANESE, LineKoreanBook.classify("ひとみ", "ひとみ: こんにちは"))
+        // 봇 하나뿐인 1:1 방은 예전처럼 TRANSLATION
+        assertEquals(LineMessageKind.TRANSLATION, LineKoreanBook.classify("LINE韓国語通訳", "こんにちは"))
+    }
+
+    @Test
+    fun senderPrefix_parsing() {
+        assertEquals("ひとみ", LineKoreanBook.senderPrefixOf(screenshotBody))
+        assertEquals("何もしないでマンションを出た(sweat)(sweat)(swe", LineKoreanBook.textAfterSenderPrefix(screenshotBody))
+        assertEquals("LINE韓国語通訳", LineKoreanBook.senderPrefixOf("LINE韓国語通訳: 안녕"))
+        // 시각·URL 은 보낸 사람 접두가 아니다
+        assertNull(LineKoreanBook.senderPrefixOf("10:30 に着く"))
+        assertNull(LineKoreanBook.senderPrefixOf("http://example.com"))
+        assertNull(LineKoreanBook.senderPrefixOf("東京 10:30 発"))
+        assertNull(LineKoreanBook.senderPrefixOf(""))
+        // 보낸 사람 이름 뒤 내용에 콜론이 있어도 첫 콜론만 접두로 본다
+        assertEquals("東京 10:30 に着く", LineKoreanBook.textAfterSenderPrefix("ひとみ: 東京 10:30 に着く"))
+    }
+
+    @Test
+    fun latestBundledLine_prefersBundledBotKoreanAfterJapanese() {
+        val jp = LineKoreanBook.ChatLine("ひとみ", "何もしないでマンションを出た")
+        val kr = LineKoreanBook.ChatLine("LINE韓国語通訳", "아무것도 안 하고 맨션을 나왔어")
+        // 일본어 원문 바로 뒤에 봇 한국어 번역이 묶여 온 알림 → 한국어 줄 선택
+        val picked = LineKoreanBook.latestBundledLine(listOf(jp, kr))!!
+        assertEquals(kr, picked)
+        assertEquals(LineMessageKind.TRANSLATION, LineKoreanBook.classify(botRoom, "${picked.sender}: ${picked.text}", picked.sender))
+        // 새 일본어 메시지가 뒤에 오면 옛 한국어가 아니라 새 일본어를 고른다
+        val picked2 = LineKoreanBook.latestBundledLine(listOf(jp, kr, LineKoreanBook.ChatLine("ひとみ", "次のメッセージ")))!!
+        assertEquals("次のメッセージ", picked2.text)
+        assertEquals(LineMessageKind.JAPANESE, LineKoreanBook.classify(botRoom, "ひとみ: ${picked2.text}", "ひとみ"))
+        // 스티커처럼 텍스트가 빈 최신 줄은 건너뛴다
+        val picked3 = LineKoreanBook.latestBundledLine(listOf(jp, kr, LineKoreanBook.ChatLine("ひとみ", "")))!!
+        assertEquals(kr, picked3)
+        assertNull(LineKoreanBook.latestBundledLine(emptyList()))
+    }
 }
