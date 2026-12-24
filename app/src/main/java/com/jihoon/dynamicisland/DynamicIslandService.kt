@@ -3349,8 +3349,9 @@ class DynamicIslandService : Service() {
 
     /**
      * v1.3.9: 음악 카드 내부 레이아웃을 알림창 설정(높이·폭)과 시스템 글자 크기에 맞춰 반응형으로 적용합니다.
-     * - 높이 ≤86dp: 1줄 가로 미니 플레이어 [아트] 제목·아티스트 [⏮ ⏸ ⏭] (버튼 36~40dp 정사각)
-     * - 높이 > 86dp: 2줄 카드(위 줄 아트+텍스트+진행바 / 아래 줄 ⏮ ⏸ ⏭)
+     * v1.3.13 왼손잡이 배치(사용자 요청: "버튼을 음악 제목과 위치를 바꿔줘 내가 왼손잡이라서"):
+     * - 높이 ≤86dp: 1줄 가로 미니 플레이어 [⏮ ⏸ ⏭] 제목·아티스트 [앨범아트] (버튼 36~40dp 정사각, 왼쪽 끝)
+     * - 높이 > 86dp: 2줄 카드(위 줄 제목·아티스트+진행바 → 오른쪽 아트 / 아래 줄 ⏮ ⏸ ⏭ 왼쪽 정렬)
      */
     private fun applyMediaCardMetrics(isDemo: Boolean) {
         val card = mediaExpanded ?: return
@@ -3367,6 +3368,15 @@ class DynamicIslandService : Service() {
         val orientation = if (m.oneRow) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         if (card.orientation != orientation) card.orientation = orientation
 
+        // v1.3.13 왼손 배치: 1줄은 [컨트롤 → 텍스트/아트 행], 2줄은 [텍스트/아트 행 → 컨트롤 줄] 순서.
+        // 두 모드 모두 텍스트 열이 먼저, 앨범아트가 마지막(오른쪽 끝)에 온다.
+        if (m.oneRow) {
+            orderChildren(card, mediaControls, mediaRow)
+        } else {
+            orderChildren(card, mediaRow, mediaControls)
+        }
+        orderChildren(mediaRow, mediaTextColumn, mediaArt)
+
         mediaRow?.let { row ->
             val lp = if (m.oneRow) {
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
@@ -3379,7 +3389,8 @@ class DynamicIslandService : Service() {
         mediaControls?.let { ctl ->
             val lp = if (m.oneRow) {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT).apply {
-                    marginStart = dpF(m.controlsMarginStartDp).toInt()
+                    // 컨트롤이 왼쪽 끝 → 텍스트와의 간격은 marginEnd (RTL 이면 자동 미러링)
+                    marginEnd = dpF(m.controlsGapDp).toInt()
                 }
             } else {
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpF(m.controlsRowDp).toInt()).apply {
@@ -3387,7 +3398,11 @@ class DynamicIslandService : Service() {
                 }
             }
             ctl.layoutParams = lp
-            ctl.gravity = if (m.oneRow) Gravity.CENTER_VERTICAL else Gravity.CENTER
+            ctl.gravity = when {
+                m.oneRow -> Gravity.CENTER_VERTICAL
+                m.controlsAlignStart -> Gravity.START or Gravity.CENTER_VERTICAL
+                else -> Gravity.CENTER
+            }
         }
 
         mediaArt?.let { v ->
@@ -3401,9 +3416,10 @@ class DynamicIslandService : Service() {
         }
         mediaTextColumn?.let { col ->
             val lp = col.layoutParams as? LinearLayout.LayoutParams
-            val start = dpF(m.artGapDp).toInt()
-            if (lp != null && lp.marginStart != start) {
-                lp.marginStart = start
+            val end = dpF(m.artGapDp).toInt()
+            if (lp != null && (lp.marginStart != 0 || lp.marginEnd != end)) {
+                lp.marginStart = 0
+                lp.marginEnd = end
                 col.layoutParams = lp
             }
         }
@@ -3451,6 +3467,24 @@ class DynamicIslandService : Service() {
         styleButton(btnPrev, m.prevWidthDp, 0f)
         styleButton(btnPlay, m.playWidthDp, m.controlGapDp)
         styleButton(btnNext, m.nextWidthDp, m.controlGapDp)
+    }
+
+    /**
+     * v1.3.13: LinearLayout 자식 순서를 [views] 순서로 맞춥니다. 이미 맞으면 아무 것도 하지 않습니다.
+     * 왼손잡이 음악 카드([⏮ ⏸ ⏭] → 제목 → 아트)를 런타임에 재배열할 때 사용합니다.
+     */
+    private fun orderChildren(container: LinearLayout?, vararg views: View?) {
+        container ?: return
+        var changed = false
+        views.forEachIndexed { index, v ->
+            if (v == null || v.parent !== container) return@forEachIndexed
+            if (container.indexOfChild(v) != index) {
+                container.removeView(v)
+                container.addView(v, index)
+                changed = true
+            }
+        }
+        if (changed) container.requestLayout()
     }
 
     private fun setCircularArt(view: ImageView?, bitmap: Bitmap?) {

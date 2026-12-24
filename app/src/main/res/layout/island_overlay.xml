@@ -156,6 +156,7 @@
         </LinearLayout>
 
         <!-- 펼친 미디어 카드 (v1.3.9: 높이 ≤86dp 1줄 가로 바 / >86dp 2줄 카드 — DynamicIslandService.applyMediaCardMetrics 가 반응형 적용) -->
+        <!-- v1.3.13 왼손잡이 배치: 1줄 [⏮ ⏸ ⏭] 제목·아티스트 [앨범아트] / 2줄 위줄 제목·아티스트+진행바→아트, 아래줄 버튼 왼쪽 정렬 (applyMediaCardMetrics 가 자식 순서를 재배열) -->
         <LinearLayout
             android:id="@+id/mediaExpanded"
             android:layout_width="match_parent"

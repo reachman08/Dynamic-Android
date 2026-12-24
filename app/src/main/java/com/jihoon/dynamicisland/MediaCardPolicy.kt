@@ -9,8 +9,8 @@ import kotlin.math.min
  * 확장 알림창(v1.3.7)과 완전히 같은 두께·폭·모서리·테두리 설정을 그대로 따르고,
  * 높이에 따라 내부 레이아웃을 반응형으로 바꿉니다.
  *  - heightDp ≤ 86dp (초슬림 58 · 기본 80) → 1줄 가로 미니 플레이어 바
- *      [앨범아트] 제목·아티스트(가변폭, ellipsize) [⏮] [⏸] [⏭]
- *  - heightDp > 86dp (큼직 98~112) → 기존 2줄 카드(위: 아트+제목/아티스트(+진행바) / 아래: ⏮ ⏸ ⏭)
+ *      v1.3.13 왼손잡이 배치: [⏮] [⏸] [⏭]  제목·아티스트(가변폭, end ellipsize)  [앨범아트]
+ *  - heightDp > 86dp (큼직 98~112) → 2줄 카드(위: 제목/아티스트+진행바 → 오른쪽 아트 / 아래: ⏮ ⏸ ⏭ 왼쪽 정렬)
  * 글자 높이는 includeFontPadding=false 기준 한 줄 = 1.171em (NotifContentMetrics.TIGHT_LINE_EM)로 계산하고,
  * 공간이 부족하면 알림창처럼 글자 sp 만 이진 탐색으로 0.6~1.0 배율 축소해 잘림·겹침을 막습니다.
  */
@@ -39,7 +39,14 @@ data class MediaCardMetrics(
     val nextWidthDp: Float,
     val controlGapDp: Float,
     val controlsRowDp: Float,
-    val controlsMarginStartDp: Float,
+    /** v1.3.13: 1줄에서 컨트롤 블록과 텍스트 사이 간격(dp) — 컨트롤 marginEnd / 텍스트 marginStart */
+    val controlsGapDp: Float,
+    /** v1.3.13: 왼손잡이 배치 — 컨트롤 블록이 왼쪽 먼저, 아트가 오른쪽 끝 */
+    val leftHanded: Boolean,
+    /** v1.3.13: 2줄에서 컨트롤 줄을 왼쪽 정렬(START)할지 여부 */
+    val controlsAlignStart: Boolean,
+    /** v1.3.13: 앨범아트가 텍스트 열 뒤(오른쪽 끝)에 오는지 여부 */
+    val artLast: Boolean,
     val rowGapDp: Float,
     val narrow: Boolean,
     val textMinWidthDp: Float,
@@ -73,6 +80,8 @@ object MediaCardBook {
     const val TWO_ROW_NEXT_WIDTH_DP: Float = 44f
     const val TWO_ROW_CONTROL_GAP_DP: Float = 12f
     const val MIN_TOUCH_DP: Float = 36f
+    /** v1.3.13: 1줄에서 버튼 블록 ↔ 제목 사이 간격(dp) — 3자 점검 권장값 8dp */
+    const val ONE_ROW_CONTROLS_GAP_DP: Float = 8f
 
     /** includeFontPadding=false 한 줄 박스 높이(em) — NotifCardBook과 동일 기준 */
     const val LINE_EM: Float = NotifContentMetrics.TIGHT_LINE_EM
@@ -154,8 +163,10 @@ object MediaCardBook {
         val artistSp = artistBase * shrink
         val textColumn = (titleSp + artistSp) * LINE_EM * k + lineGap
 
+        val controlsGap = ONE_ROW_CONTROLS_GAP_DP
         val requiredHeight = padV * 2f + max(max(art, button), textColumn)
-        val requiredWidth = padH * 2f + art + artGap + textMin + (button * 3f + controlGap * 2f)
+        // v1.3.13 왼손 배치: [버튼 3개+간격] + controlsGap + [텍스트 최소폭] + artGap + [아트]
+        val requiredWidth = padH * 2f + (button * 3f + controlGap * 2f) + controlsGap + textMin + artGap + art
 
         return MediaCardMetrics(
             heightDp = h, widthDp = w, oneRow = true, band = band,
@@ -167,7 +178,10 @@ object MediaCardBook {
             prevWidthDp = button, playWidthDp = button, nextWidthDp = button,
             controlGapDp = controlGap,
             controlsRowDp = button,
-            controlsMarginStartDp = if (narrow) 2f else 4f,
+            controlsGapDp = controlsGap,
+            leftHanded = true,
+            controlsAlignStart = true,
+            artLast = true,
             rowGapDp = 0f,
             narrow = narrow,
             textMinWidthDp = textMin,
@@ -229,7 +243,10 @@ object MediaCardBook {
             prevWidthDp = TWO_ROW_PREV_WIDTH_DP, playWidthDp = TWO_ROW_PLAY_WIDTH_DP, nextWidthDp = TWO_ROW_NEXT_WIDTH_DP,
             controlGapDp = TWO_ROW_CONTROL_GAP_DP,
             controlsRowDp = TWO_ROW_CONTROLS_DP,
-            controlsMarginStartDp = 0f,
+            controlsGapDp = 0f,
+            leftHanded = true,
+            controlsAlignStart = true,
+            artLast = true,
             rowGapDp = rowGap,
             narrow = false,
             textMinWidthDp = textMin,
